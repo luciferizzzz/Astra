@@ -19,6 +19,7 @@ import { openPreview } from "./preview";
 import { createProjectSession } from "./project-session";
 import { hardenSession, hardenWebContents } from "./security";
 import { createSettingsStore } from "./settings-store";
+import { instanceRole, secondInstanceAction } from "./single-instance";
 import type { TrustedRendererTarget } from "./trusted-url";
 
 /**
@@ -31,6 +32,28 @@ import type { TrustedRendererTarget } from "./trusted-url";
 
 // Electron keeps a window alive only while a JavaScript reference to it exists.
 let mainWindow: BrowserWindow | null = null;
+
+/**
+ * One process owns a given `userData` directory. The lock is taken before the
+ * project session, canvas, scheme, or window exist, so a rejected launch never
+ * touches Chromium's cache. The incumbent answers by surfacing its own window.
+ */
+const role = instanceRole(app.requestSingleInstanceLock());
+if (role === "secondary") {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    const window = mainWindow;
+    const action = secondInstanceAction({
+      present: window !== null,
+      minimized: window?.isMinimized() ?? false,
+      destroyed: window?.isDestroyed() ?? true,
+    });
+    if (action === "ignore") return;
+    if (action === "restore-and-focus") window?.restore();
+    window?.focus();
+  });
+}
 
 /**
  * The open project, if any. Created at module scope so the quit path can stop
@@ -232,6 +255,7 @@ function installApplicationMenu(): void {
 }
 
 app.whenReady().then(async () => {
+  if (role === "secondary") return;
   const target = resolveRendererTarget();
   const settings = createSettingsStore(app.getPath("userData"));
 
@@ -319,8 +343,8 @@ app.on("will-quit", () => {
 
 // Declared before the app is ready, which is the only moment Electron accepts
 // a privileged scheme (PRD §11.7: the preview is served from a scheme with no
-// meaning outside the open project).
-registerPreviewScheme();
+// meaning outside the open project). A rejected second launch skips it.
+if (role === "primary") registerPreviewScheme();
 
 // Belt and braces. This fires while `new BrowserWindow()` is still constructing,
 // so it applies to every window — including any added later — before that window

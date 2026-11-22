@@ -13,7 +13,30 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-_Nothing yet._
+### Single-instance lock (2026-11-22)
+
+#### Fixed
+
+- **A second Astra launch can no longer contend for the same `userData`.**
+  `app.requestSingleInstanceLock()` is now acquired in the main process before any window,
+  preview scheme, watcher, or project session exists. A process that loses the lock calls
+  `app.quit()` and skips `whenReady()`; the incumbent receives `second-instance` and either
+  focuses its window or restores it first when minimized. This closes the 12 Nov bug where two
+  instances produced `Access is denied (0x5)` / `Unable to create cache` in the console.
+- The lock is **per `userData` directory**, so a dev process (`%APPDATA%\astra`) and a packaged
+  build (`%APPDATA%\Astra`) may still run side by side. No IPC channel, renderer state, preview
+  posture, or CSP changed.
+
+#### Notes
+
+- The process decisions live as pure values in `src/main/single-instance.ts`
+  (`instanceRole`, `secondInstanceAction`) so they can be unit-tested without Electron.
+- Six unit tests and two runtime specs were added. The runtime spec launches the second instance
+  with a raw `spawn` rather than Playwright's `electron.launch`, because a correctly rejected
+  process never sends the ready signal Playwright waits for.
+- Gates: lint 0 · typecheck 0 · vitest **324/324** (was 318/318) · e2e **33/33** (was 31/31) ·
+  `npm run dev` boots clean. **No commit, build, tag, or installer was produced** — this is not in
+  `0.1.1`. Status is Fixed pending verification, not Closed.
 
 ## [0.1.1] - 2026-11-17
 
