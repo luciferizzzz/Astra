@@ -35,8 +35,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with a raw `spawn` rather than Playwright's `electron.launch`, because a correctly rejected
   process never sends the ready signal Playwright waits for.
 - Gates: lint 0 · typecheck 0 · vitest **324/324** (was 318/318) · e2e **33/33** (was 31/31) ·
-  `npm run dev` boots clean. **No commit, build, tag, or installer was produced** — this is not in
-  `0.1.1`. Status is Fixed pending verification, not Closed.
+  `npm run dev` boots clean. Committed as `234b404`; no build, tag, or installer was produced — this
+  is not in `0.1.1`. The project owner verified the fix and closed the bug on 22 Nov without a
+  separate ABIS retest.
 
 ## [0.1.1] - 2026-11-17
 
