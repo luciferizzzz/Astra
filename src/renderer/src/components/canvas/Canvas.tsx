@@ -75,7 +75,9 @@ export default function Canvas() {
     const visible =
       root !== null && entryPoint !== null && element !== null && !settingsOpen;
     if (!visible) {
-      void api.setCanvasSurface({ bounds: null, entryPath: null, revision }).catch(() => undefined);
+      void api
+        .setCanvasSurface({ bounds: null, entryPath: null, revision, mode })
+        .catch(() => undefined);
       return;
     }
 
@@ -85,9 +87,10 @@ export default function Canvas() {
         bounds: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
         entryPath: entryPoint,
         revision,
+        mode,
       })
       .catch(() => undefined);
-  }, [entryPoint, revision, root, settingsOpen]);
+  }, [entryPoint, mode, revision, root, settingsOpen]);
 
   // Placement follows the element, not a render: a panel toggle or a window
   // resize changes the rectangle without changing anything React subscribes to.

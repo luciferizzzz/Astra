@@ -129,7 +129,7 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC_CHANNELS.canvasSurface, (event, payload) => {
     assertTrustedSender(event, IPC_CHANNELS.canvasSurface, target);
-    const { bounds, entryPath, revision } = validateCanvasSurfacePayload(
+    const { bounds, entryPath, revision, mode } = validateCanvasSurfacePayload(
       IPC_CHANNELS.canvasSurface,
       payload,
     );
@@ -143,7 +143,7 @@ export function registerIpcHandlers(
       return { shown: false, relativePath: null };
     }
 
-    host.canvas.show(root, entryPath, bounds, revision);
+    host.canvas.show(root, entryPath, bounds, revision, mode ?? "edit");
     return { shown: true, relativePath: entryPath };
   });
 }

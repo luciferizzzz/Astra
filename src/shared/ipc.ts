@@ -228,6 +228,12 @@ export interface CanvasSurfaceRequest {
    * process compares it with the value it last loaded and reloads on a mismatch.
    */
   readonly revision: number;
+  /**
+   * How the canvas behaves. `edit` prevents navigation and keeps clicks as
+   * selections; `preview` lets the project browse like a browser. Defaults to
+   * `edit` when absent so older callers stay safe.
+   */
+  readonly mode?: "edit" | "preview";
 }
 
 /** Reply for `astra:canvas:surface`: what the main process actually did. */
@@ -240,8 +246,10 @@ export interface CanvasSurfaceResponse {
 
 /** Click event forwarded from preview preload (Option C). */
 export interface CanvasClickPayload {
-  readonly x: number;
-  readonly y: number;
+  /** Document-space X (`clientX + scrollX`) so hit-tests survive scroll (S1). */
+  readonly docX: number;
+  /** Document-space Y (`clientY + scrollY`) so hit-tests survive scroll (S1). */
+  readonly docY: number;
   readonly button: number;
   readonly altKey: boolean;
   readonly ctrlKey: boolean;

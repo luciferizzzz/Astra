@@ -238,6 +238,7 @@ export function validateCanvasSurfacePayload(
     bounds: validateCanvasBounds(channel, record["bounds"]),
     entryPath: validateCanvasEntryPath(channel, record["entryPath"]),
     revision: validateRevision(channel, record["revision"]),
+    mode: validateCanvasMode(channel, record["mode"]),
   };
 }
 
@@ -273,4 +274,10 @@ function validateRevision(channel: string, value: unknown): number {
     throw new IpcValidationError(channel, `"revision" must be a non-negative integer, received ${describe(value)}`);
   }
   return value;
+}
+
+function validateCanvasMode(channel: string, value: unknown): "edit" | "preview" {
+  if (value === undefined || value === null) return "edit";
+  if (value === "edit" || value === "preview") return value;
+  throw new IpcValidationError(channel, `"mode" must be "edit" or "preview", received ${describe(value)}`);
 }

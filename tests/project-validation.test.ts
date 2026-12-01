@@ -147,13 +147,13 @@ describe("validateCanvasSurfacePayload", () => {
   it("accepts a rectangle, an entry path and a revision", () => {
     expect(
       validateCanvasSurfacePayload(CANVAS, { bounds, entryPath: "index.html", revision: 3 }),
-    ).toEqual({ bounds, entryPath: "index.html", revision: 3 });
+    ).toEqual({ bounds, entryPath: "index.html", revision: 3, mode: "edit" });
   });
 
   it("accepts a hidden surface: null bounds and a null entry", () => {
     expect(
       validateCanvasSurfacePayload(CANVAS, { bounds: null, entryPath: null, revision: 0 }),
-    ).toEqual({ bounds: null, entryPath: null, revision: 0 });
+    ).toEqual({ bounds: null, entryPath: null, revision: 0, mode: "edit" });
   });
 
   it("normalises the entry path the way every other project path is normalised", () => {
@@ -193,6 +193,26 @@ describe("validateCanvasSurfacePayload", () => {
       expect(() =>
         validateCanvasSurfacePayload(CANVAS, { bounds, entryPath: null, revision }),
       ).toThrow(/revision/);
+    }
+  });
+
+  it("accepts an explicit edit or preview mode and defaults to edit", () => {
+    expect(
+      validateCanvasSurfacePayload(CANVAS, { bounds, entryPath: "index.html", revision: 0, mode: "preview" }),
+    ).toEqual({ bounds, entryPath: "index.html", revision: 0, mode: "preview" });
+    expect(
+      validateCanvasSurfacePayload(CANVAS, { bounds, entryPath: "index.html", revision: 0, mode: "edit" }).mode,
+    ).toBe("edit");
+    expect(validateCanvasSurfacePayload(CANVAS, { bounds, entryPath: "index.html", revision: 0 }).mode).toBe(
+      "edit",
+    );
+  });
+
+  it("refuses an unknown mode", () => {
+    for (const mode of ["design", "", "EDIT", 1, true]) {
+      expect(() =>
+        validateCanvasSurfacePayload(CANVAS, { bounds, entryPath: null, revision: 0, mode }),
+      ).toThrow(/mode/);
     }
   });
 

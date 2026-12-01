@@ -18,12 +18,23 @@ import { IPC_CHANNELS, type CanvasClickPayload } from "../shared/ipc";
  * `astra:preview:click` while the main process listened on
  * `astra:canvas:click`).
  */
+type CanvasMode = "edit" | "preview";
+let mode: CanvasMode = "edit";
+
+function setMode(next: unknown): void {
+  if (next === "edit" || next === "preview") mode = next;
+}
+
 function reportClick(event: MouseEvent): void {
   try {
+    if (mode === "edit") {
+      event.preventDefault();
+    }
+
     const target = event.target as Element | null;
     const payload: CanvasClickPayload = {
-      x: event.clientX,
-      y: event.clientY,
+      docX: event.clientX + window.scrollX,
+      docY: event.clientY + window.scrollY,
       button: event.button,
       altKey: event.altKey,
       ctrlKey: event.ctrlKey,
@@ -37,14 +48,30 @@ function reportClick(event: MouseEvent): void {
   }
 }
 
+function preventSubmit(event: Event): void {
+  if (mode === "edit") {
+    event.preventDefault();
+  }
+}
+
 function install(): void {
-  const capture = { capture: true, passive: true } as const;
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => {
-      document.addEventListener("click", reportClick, capture);
-    });
-  } else {
+  const capture: AddEventListenerOptions = { capture: true, passive: false };
+  const onMode = (event: Event): void => {
+    const detail = (event as CustomEvent<unknown>).detail;
+    setMode(detail);
+  };
+
+  document.addEventListener("__astra:mode", onMode as EventListener);
+
+  const attach = (): void => {
     document.addEventListener("click", reportClick, capture);
+    document.addEventListener("submit", preventSubmit, capture);
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", attach, { once: true });
+  } else {
+    attach();
   }
 }
 

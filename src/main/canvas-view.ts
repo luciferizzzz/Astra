@@ -236,10 +236,17 @@ export function registerPreviewScheme(): void {
 /** The live canvas surface, or `null` when no project is open. */
 export interface CanvasView {
   /**
-   * Shows `relativePath` of `root` at `bounds`, reloading only when the file or
-   * the revision changed. Passing `null` bounds hides the surface.
+   * Shows `relativePath` of `root` at `bounds`, reloading only when the file,
+   * the revision, or the interaction mode changed. Passing `null` bounds hides
+   * the surface.
    */
-  show(root: string, relativePath: string, bounds: CanvasBounds | null, revision: number): void;
+  show(
+    root: string,
+    relativePath: string,
+    bounds: CanvasBounds | null,
+    revision: number,
+    mode?: "edit" | "preview",
+  ): void;
   /** Hides the surface without destroying it. */
   hide(): void;
   /** Destroys the underlying renderer. */
@@ -278,7 +285,22 @@ export function createCanvasView(): CanvasView {
   let loadedRoot: string | null = null;
   let loadedPath: string | null = null;
   let loadedRevision = -1;
+  let loadedMode: "edit" | "preview" = "edit";
   let visible = false;
+
+  async function pushModeToPreview(
+    contents: WebContentsView["webContents"],
+    mode: "edit" | "preview",
+  ): Promise<void> {
+    if (contents.isDestroyed()) return;
+    try {
+      await contents.executeJavaScript(
+        `document.dispatchEvent(new CustomEvent("__astra:mode",{detail:${JSON.stringify(mode)}}));`,
+      );
+    } catch {
+      // The document may be gone between the check and the injection.
+    }
+  }
 
   /** Builds the view and its hardened session on first use. */
   function ensureView(): WebContentsView {
@@ -313,6 +335,9 @@ export function createCanvasView(): CanvasView {
       event.preventDefault();
     });
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    contents.on("dom-ready", () => {
+      void pushModeToPreview(contents, loadedMode);
+    });
 
     // A preview renderer that dies takes the canvas with it: the dead view is
     // detached from the host before being forgotten (a destroyed webContents
@@ -326,6 +351,7 @@ export function createCanvasView(): CanvasView {
       loadedRoot = null;
       loadedPath = null;
       loadedRevision = -1;
+      loadedMode = "edit";
       visible = false;
     });
 
@@ -343,12 +369,17 @@ export function createCanvasView(): CanvasView {
       const contents = targetView.webContents;
 
       // Hit-test: find element at coordinates. Run in page context.
+      const docX = Number((payload as { docX?: unknown }).docX);
+      const docY = Number((payload as { docY?: unknown }).docY);
+      if (!Number.isFinite(docX) || !Number.isFinite(docY)) return;
       const script = `(function(){
         try {
-          var x = ${Number(payload.x)};
-          var y = ${Number(payload.y)};
-          var el = document.elementFromPoint(x,y);
-          if (!el) return {found:false};
+          var docX = ${docX};
+          var docY = ${docY};
+          var x = docX - window.scrollX;
+          var y = docY - window.scrollY;
+          var el = document.elementFromPoint(x, y);
+          if (!el) return {found:false, reason:"not-found"};
           // Build a simple selector/path
           function selector(e){
             if (!e || e === document.documentElement) return e.tagName.toLowerCase();
@@ -535,7 +566,7 @@ export function createCanvasView(): CanvasView {
       return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
     },
 
-    show(root, relativePath, bounds, revision) {
+    show(root, relativePath, bounds, revision, mode = "edit") {
       // A hidden request must not build a renderer: the view is created lazily
       // on first display, so "hide the canvas" is never a reason to spend a
       // process.
@@ -552,16 +583,26 @@ export function createCanvasView(): CanvasView {
       target.setVisible(true);
       visible = true;
 
+      const nextMode = mode === "preview" ? "preview" : "edit";
+      const modeChanged = loadedMode !== nextMode;
+      loadedMode = nextMode;
+
       const needsLoad =
         loadedRoot !== root || loadedPath !== relativePath || loadedRevision !== revision;
-      if (!needsLoad) return;
+      if (needsLoad) {
+        loadedRoot = root;
+        loadedPath = relativePath;
+        loadedRevision = revision;
+        // The path is encoded segment by segment, so a file whose *name* contains
+        // a slash-like character cannot smuggle a path separator through.
+        void contents.loadURL(previewUrlFor(relativePath));
+        // dom-ready will push the mode for the newly loaded document.
+        return;
+      }
 
-      loadedRoot = root;
-      loadedPath = relativePath;
-      loadedRevision = revision;
-      // The path is encoded segment by segment, so a file whose *name* contains
-      // a slash-like character cannot smuggle a path separator through.
-      void contents.loadURL(previewUrlFor(relativePath));
+      if (modeChanged) {
+        void pushModeToPreview(contents, loadedMode);
+      }
     },
 
     hide() {
@@ -586,6 +627,7 @@ export function createCanvasView(): CanvasView {
       loadedRoot = null;
       loadedPath = null;
       loadedRevision = -1;
+      loadedMode = "edit";
       visible = false;
     },
   };
