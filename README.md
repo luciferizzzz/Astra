@@ -12,31 +12,33 @@ Windows 10/11 · Electron 44 · React 19 + TypeScript + Vite
 
 ## Status
 
-**Phase 0 ✅ · Phase 1 ✅ · Phase 2 ✅ (S1–S5, 2026-10-26) · Phase 2.5 🟡 (sidebar collapse,
-2026-11-09) — desktop foundation, project pipeline and a sandboxed visual canvas.**
+**Phase 0 ✅ · Phase 1 ✅ · Phase 2 ✅ (S1–S5, 2026-10-26) · Phase 2.5 🟡 (S1 edit/preview,
+S2 hover — 2026-12-02) — desktop foundation, project pipeline and a sandboxed visual canvas.**
 
 This repository contains the byte-preserving synchronisation engine (`src/core/`), the hardened
 Electron shell, the project-loading pipeline (scoped filesystem + watcher + explorer + entry
 point detection), a self-contained NSIS installer, and a **read-only visual canvas**: the real
 project is rendered in an isolated `WebContentsView`, and clicking it selects an element, draws
-an outline and drives the layer tree and inspector (both directions). The navigation panel can be
-collapsed to a 48 px icon rail and reopened without losing the active section.
+an outline and drives the layer tree and inspector (both directions). The canvas now has a real
+`edit`/`preview` mode (preview navigates, edit selects without navigating) and a dashed hover
+highlight that is separate from the selection outline. The navigation panel can be collapsed to a
+48 px icon rail and reopened without losing the active section.
 
 Phase 3 — the editing loop (edit → source mapping → minimal patch → atomic save → undo/redo) —
 **is not implemented yet**. Astra opens, renders and navigates a project; it never writes to one.
 
-The gates below were run on Windows at commit `0b7990a`/`bcd0a1b` (0.1.1 tree):
+The gates below were run on Windows at commit `1c2f12c` (S2 tree; S1 is `033a9b6`):
 
 | Gate | Result |
 | --- | --- |
 | `npm run lint` | 0 problems |
 | `npm run typecheck` | 0 errors |
-| `npm run test` | 318 passing, 25 files |
+| `npm run test` | 335 passing, 27 files |
 | `npm run build` | 3 processes emitted |
-| `npm run test:e2e` | 31 passing against the real Electron shell |
-| `npm run dev` | renders cleanly (required for every slice to be called done) |
+| `npm run test:e2e` | 42 passing against the real Electron shell |
+| `npm run dev` | boots cleanly to "starting electron app..." (4 Electron processes, then stopped) |
 | `npm run make` | **fails on the owner's machine** — `⨯ spawn UNKNOWN`; Smart App Control blocks the unsigned installer stub electron-builder must run |
-| installer | `Astra Setup 0.1.1.exe` built by GitHub Actions (`.github/workflows/release.yml`, tag `v0.1.1`). The GitHub Release was created, briefly published (2026-11-17 00:09–00:28Z) and then **deleted** — this build is internal-test only. The artifact is now distributed as a zip, not through GitHub; per the owner it was handed to testers on 2026-11-17 and tested on 2026-11-18 with **no problems reported**. That is an owner report, not a filled per-item test sheet. |
+| installer | `Astra Setup 0.1.1.exe` built by GitHub Actions (`.github/workflows/release.yml`, tag `v0.1.1`). The GitHub Release was created, briefly published (2026-11-17 00:09–00:28Z) and then **deleted** — this build is internal-test only. The artifact is now distributed as a zip, not through GitHub; per the owner it was handed to testers on 2026-11-17 and tested on 2026-11-18 with **no problems reported**. That is an owner report, not a filled per-item test sheet. **Neither S1 nor S2 is in this installer.** |
 
 **No install or launch of the 0.1.1 installer is recorded here.** Only its contents were inspected
 (extracted with 7-Zip: `Astra.exe` FileVersion `0.1.1`, `resources/app.asar` containing

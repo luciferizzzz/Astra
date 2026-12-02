@@ -13,6 +13,70 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Hover highlight (2026-12-02)
+
+#### Added
+
+- **The canvas marks the element under the pointer.** In `edit` mode the preview paints a thin
+  dashed box (`#__astra_hover_outline`, `data-astra-overlay="hover"`) around the element returned by
+  `document.elementFromPoint()`. The box is `pointer-events:none`, carries no label, and uses a
+  shallow `rgba(79,155,255,0.04)` fill so it never competes with the solid `#__astra_selection_outline`
+  (`z-index:2147483646`, one below selection).
+- **Painting happens inside the preview preload, not through IPC.** `mousemove` is a pointer-rate
+  signal; forwarding each one to the main process and awaiting `executeJavaScript` would either flood
+  the channel or lag the cursor. `src/preload/hover-highlight.ts` decides (`hoverTargetAt`) and paints
+  (`paintHover`) locally, coalescing moves into one animation frame. The box is created at runtime in
+  `document.documentElement`, so it disappears with the document and never touches project source.
+- **Hover is edit-only and transient.** `preview` mode disables tracking entirely, scroll and
+  `mouseleave` clear the box, and disabling also removes it. Moving the pointer moves the single box;
+  it never stacks.
+
+#### Notes
+
+- `html`, `body`, zero-area elements, and injected overlays (`[data-astra-overlay]`) are skipped.
+  Positions are document-space (`rect + scrollX/scrollY`), matching the selection outline.
+- **No new IPC channel, bridge, CSP change, preview-posture change, or file access.** The renderer
+  still has no way to read or write project files; `frame-src 'none'` on the UI renderer and the
+  `astra-preview://project/<path>` contract are untouched. Nothing in the preview learns a selector.
+- Unit tests (`tests/hover-highlight.test.ts`, 9) stub `elementFromPoint`/`getBoundingClientRect`.
+  `e2e/canvas-hover.spec.ts` drives real pointer input through `webContents.sendInputEvent`:
+  S2-1 box over the hovered element, S2-2 one box follows the pointer, S2-3 selection + hover are two
+  independent overlays, S2-4 preview hides hover, S2-5 returning to edit restores it. Run against a
+  build with hover force-disabled, S2-1/S2-2/S2-3/S2-5 fail while S2-4 passes — the suite
+  discriminates.
+- Gates: lint 0 · typecheck 0 · vitest **335/335** (27 files, was 326/326/26) · e2e **42/42** (was
+  37/37) · `npm run dev` boots to "starting electron app..." (4 Electron processes, then stopped).
+  Committed as `1c2f12c`. **Not in `0.1.1`**; no build, tag, or installer was produced.
+
+### Canvas edit/preview mode and doc-space hit-test (2026-12-01)
+
+#### Added
+
+- **The canvas has a real `edit`/`preview` mode** (Phase 2.5 S1). `CanvasSurfaceRequest.mode`
+  (`"edit" | "preview"`, default `"edit"`) travels over the existing `astra:canvas:surface` channel;
+  the main process stores it and pushes it to the preview preload as a `__astra:mode` DOM event on
+  change and again on `dom-ready`. No IPC channel was added.
+- **`edit` mode cancels navigation.** The preview preload installs capture-phase, `passive:false`
+  listeners for `click` and `submit`; in `edit` it calls `preventDefault()` and still reports the
+  click. `preview` leaves browsing/navigation to the project page.
+
+#### Fixed
+
+- **Anchor clicks after scrolling select the link, not the element above it.** `CanvasClickPayload`
+  now carries document-space `docX`/`docY` (`clientX + scrollX`, `clientY + scrollY`); the main
+  process converts back with the live `window.scrollX/scrollY` before `elementFromPoint`. This closes
+  the 9 Nov `href="#"` bug structurally for edit mode and keeps hit-testing correct in preview.
+- The anchor bug was moved to `Bugs/Fixed/` once the S1 e2e suite was green, per the 21 Nov decision.
+
+#### Notes
+
+- Validation covers the new `mode` field (`tests/project-validation.test.ts`); runtime proof lives in
+  `e2e/canvas-mode.spec.ts` (K1–K4). K5–K7 are covered by the unchanged contracts; K8 was closed by
+  an owner-run manual probe (P1–P11) on the dev tree — the probe form says "0.1.1", but S1 only exists
+  in `033a9b6`, so it was not run against the installer.
+- Gates at S1: lint 0 · typecheck 0 · vitest **326/326** (26 files) · e2e **37/37** · dev boot
+  observed. Committed as `033a9b6` (8 files, +424/−31). **Not in `0.1.1`**.
+
 ### Single-instance lock (2026-11-22)
 
 #### Fixed
