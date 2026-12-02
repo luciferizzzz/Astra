@@ -1,15 +1,17 @@
 import { ipcRenderer } from "electron";
 import { IPC_CHANNELS, type CanvasClickPayload } from "../shared/ipc";
+import { installHover } from "./hover-highlight";
 
 /**
  * Minimal preload for the sandboxed canvas renderer.
  *
- * The preview must report as little as possible, so this file does exactly one
- * thing: forward click coordinates from inside the project page to the main
- * process, which performs the hit-test (Option C from the Phase 2 planning).
- * The page itself never learns a selector, never receives a reply, and has no
- * bridge back into Astra — if this preload were removed the canvas would still
- * render, it just could not be clicked.
+ * The preview must report as little as possible, so this file does two things:
+ * forward click coordinates from inside the project page to the main process,
+ * which performs the hit-test (Option C from the Phase 2 planning), and paint a
+ * local hover box for the element under the cursor (Phase 2.5 S2). The page
+ * itself never learns a selector, never receives a reply, and has no bridge
+ * back into Astra — if this preload were removed the canvas would still render,
+ * it just could not be clicked and would not show hover feedback.
  *
  * Emitted as its own bundle (`out/preload/preview-preload.js`) because
  * `preview-posture.ts` points the view's `preload` at that path. The channel
@@ -21,8 +23,19 @@ import { IPC_CHANNELS, type CanvasClickPayload } from "../shared/ipc";
 type CanvasMode = "edit" | "preview";
 let mode: CanvasMode = "edit";
 
+/**
+ * Hover highlight (Phase 2.5 S2). Painted locally in the preview — see
+ * `hover-highlight.ts`. It is enabled only in `edit`: `preview` is for browsing
+ * and must look like the project in a browser, not like a design surface.
+ */
+const hover = installHover(document);
+hover.setEnabled(mode === "edit");
+
 function setMode(next: unknown): void {
-  if (next === "edit" || next === "preview") mode = next;
+  if (next === "edit" || next === "preview") {
+    mode = next;
+    hover.setEnabled(mode === "edit");
+  }
 }
 
 function reportClick(event: MouseEvent): void {
