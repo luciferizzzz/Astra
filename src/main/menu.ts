@@ -11,7 +11,8 @@
  * omits "Open Project" reads as a build that cannot open projects; a greyed-out
  * item reads as a build that will. Only the items that genuinely work today are
  * enabled — Open/Close Project, Settings, Exit, About, the viewport presets, the
- * panel toggles and the preview toggle. See PRD §9.3 and FR-A02.
+ * panel toggles, the preview toggle and the canvas zoom controls. See PRD §9.3
+ * and FR-A02.
  */
 
 import type { MenuItemConstructorOptions } from "electron";
@@ -22,7 +23,7 @@ export interface MenuHandlers {
   onOpenSettings: () => void;
   /** Show the About dialog. */
   onAbout: () => void;
-  /** Forward a renderer-owned command (projects, panels, viewport, preview). */
+  /** Forward a renderer-owned command (projects, panels, viewport, zoom, preview). */
   onCommand: (command: MenuCommand) => void;
 }
 
@@ -119,11 +120,24 @@ export function buildMenuTemplate(options: MenuBuildOptions): MenuItemConstructo
         click: () => handlers.onCommand(MENU_COMMANDS.viewportMobile),
       },
       { type: "separator" },
-      // Canvas zoom needs a rendered canvas; it arrives with Phase 2.
+      // S3 made the canvas real, so in/out/actual size are live. "Zoom to Fit"
+      // needs a measured content width from the preview and is still deferred.
       comingSoon("Zoom to Fit"),
-      comingSoon("Actual Size", "CmdOrCtrl+0"),
-      comingSoon("Zoom In", "CmdOrCtrl+Plus"),
-      comingSoon("Zoom Out", "CmdOrCtrl+-"),
+      {
+        label: "Actual Size",
+        accelerator: "CmdOrCtrl+0",
+        click: () => handlers.onCommand(MENU_COMMANDS.zoomReset),
+      },
+      {
+        label: "Zoom In",
+        accelerator: "CmdOrCtrl+Plus",
+        click: () => handlers.onCommand(MENU_COMMANDS.zoomIn),
+      },
+      {
+        label: "Zoom Out",
+        accelerator: "CmdOrCtrl+-",
+        click: () => handlers.onCommand(MENU_COMMANDS.zoomOut),
+      },
       { type: "separator" },
       {
         label: "Toggle Sidebar",

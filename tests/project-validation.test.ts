@@ -147,13 +147,13 @@ describe("validateCanvasSurfacePayload", () => {
   it("accepts a rectangle, an entry path and a revision", () => {
     expect(
       validateCanvasSurfacePayload(CANVAS, { bounds, entryPath: "index.html", revision: 3 }),
-    ).toEqual({ bounds, entryPath: "index.html", revision: 3, mode: "edit" });
+    ).toEqual({ bounds, entryPath: "index.html", revision: 3, mode: "edit", zoom: 1 });
   });
 
   it("accepts a hidden surface: null bounds and a null entry", () => {
     expect(
       validateCanvasSurfacePayload(CANVAS, { bounds: null, entryPath: null, revision: 0 }),
-    ).toEqual({ bounds: null, entryPath: null, revision: 0, mode: "edit" });
+    ).toEqual({ bounds: null, entryPath: null, revision: 0, mode: "edit", zoom: 1 });
   });
 
   it("normalises the entry path the way every other project path is normalised", () => {
@@ -199,13 +199,35 @@ describe("validateCanvasSurfacePayload", () => {
   it("accepts an explicit edit or preview mode and defaults to edit", () => {
     expect(
       validateCanvasSurfacePayload(CANVAS, { bounds, entryPath: "index.html", revision: 0, mode: "preview" }),
-    ).toEqual({ bounds, entryPath: "index.html", revision: 0, mode: "preview" });
+    ).toEqual({ bounds, entryPath: "index.html", revision: 0, mode: "preview", zoom: 1 });
     expect(
       validateCanvasSurfacePayload(CANVAS, { bounds, entryPath: "index.html", revision: 0, mode: "edit" }).mode,
     ).toBe("edit");
     expect(validateCanvasSurfacePayload(CANVAS, { bounds, entryPath: "index.html", revision: 0 }).mode).toBe(
       "edit",
     );
+  });
+
+  it("accepts a bounded zoom factor and defaults to actual size", () => {
+    expect(
+      validateCanvasSurfacePayload(CANVAS, {
+        bounds,
+        entryPath: "index.html",
+        revision: 0,
+        zoom: 1.25,
+      }).zoom,
+    ).toBe(1.25);
+    expect(
+      validateCanvasSurfacePayload(CANVAS, { bounds, entryPath: "index.html", revision: 0 }).zoom,
+    ).toBe(1);
+  });
+
+  it("refuses a zoom outside the accepted range or of the wrong type", () => {
+    for (const zoom of [0, 0.49, 2.01, -1, Number.NaN, Number.POSITIVE_INFINITY, "1", true]) {
+      expect(() =>
+        validateCanvasSurfacePayload(CANVAS, { bounds, entryPath: null, revision: 0, zoom }),
+      ).toThrow(/zoom/);
+    }
   });
 
   it("refuses an unknown mode", () => {

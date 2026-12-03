@@ -2,6 +2,11 @@ import { create } from "zustand";
 import { bridge } from "./bridge";
 import { MENU_COMMANDS, type MenuCommand } from "../../../shared/ipc";
 import { DEFAULT_SETTINGS, type AstraSettings } from "../../../shared/settings";
+import {
+  CANVAS_ZOOM_DEFAULT,
+  clampZoom,
+  nextZoom,
+} from "../../../shared/zoom";
 
 /**
  * The renderer's view state.
@@ -39,6 +44,12 @@ export interface AppState {
   readonly sidebarCollapsed: boolean;
   readonly viewport: ViewportPreset;
   readonly mode: EditorMode;
+  /**
+   * Canvas render scale, `1` = 100%. It belongs to the shell, not the project:
+   * two projects do not need different zoom levels, and the value must survive
+   * a project reload. Applied to the preview by the main process (S3).
+   */
+  readonly zoom: number;
 
   /** Loads settings from the main process. A no-op without a bridge. */
   hydrate: () => Promise<void>;
@@ -54,6 +65,11 @@ export interface AppState {
   toggleSidebarCollapsed: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   togglePreview: () => void;
+  /** Sets the canvas render scale, clamped to the accepted range. */
+  setZoom: (zoom: number) => void;
+  zoomIn: () => void;
+  zoomOut: () => void;
+  resetZoom: () => void;
 
   /** Applies a command forwarded from the application menu. */
   runCommand: (command: MenuCommand) => void;
@@ -81,6 +97,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   sidebarCollapsed: false,
   viewport: "desktop",
   mode: "edit",
+  zoom: CANVAS_ZOOM_DEFAULT,
 
   hydrate: async () => {
     const api = bridge();
@@ -131,6 +148,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
   togglePreview: () => set((state) => ({ mode: state.mode === "edit" ? "preview" : "edit" })),
 
+  setZoom: (zoom) => set({ zoom: clampZoom(zoom) }),
+  zoomIn: () => set((state) => ({ zoom: nextZoom(state.zoom, 1) })),
+  zoomOut: () => set((state) => ({ zoom: nextZoom(state.zoom, -1) })),
+  resetZoom: () => set({ zoom: CANVAS_ZOOM_DEFAULT }),
+
   runCommand: (command) => {
     switch (command) {
       case MENU_COMMANDS.openSettings:
@@ -156,6 +178,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         return;
       case MENU_COMMANDS.viewportMobile:
         get().setViewport("mobile");
+        return;
+      case MENU_COMMANDS.zoomIn:
+        get().zoomIn();
+        return;
+      case MENU_COMMANDS.zoomOut:
+        get().zoomOut();
+        return;
+      case MENU_COMMANDS.zoomReset:
+        get().resetZoom();
         return;
       default:
         return;

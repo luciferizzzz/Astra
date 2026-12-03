@@ -234,6 +234,13 @@ export interface CanvasSurfaceRequest {
    * `edit` when absent so older callers stay safe.
    */
   readonly mode?: "edit" | "preview";
+  /**
+   * Render scale of the preview, as a factor (`1` = 100%). It is a view
+   * setting only: the main process applies it with `setZoomFactor`, so no
+   * project file, selector or scroll position is rewritten. Omitted means
+   * actual size; see `src/shared/zoom.ts` for the accepted range.
+   */
+  readonly zoom?: number;
 }
 
 /** Reply for `astra:canvas:surface`: what the main process actually did. */
@@ -322,6 +329,10 @@ export const MENU_COMMANDS = {
   viewportDesktop: "viewport-desktop",
   viewportTablet: "viewport-tablet",
   viewportMobile: "viewport-mobile",
+  /** Canvas zoom is render scale, not a source edit (Phase 2.5 S3). */
+  zoomIn: "zoom-in",
+  zoomOut: "zoom-out",
+  zoomReset: "zoom-reset",
 } as const;
 
 export type MenuCommand = (typeof MENU_COMMANDS)[keyof typeof MENU_COMMANDS];

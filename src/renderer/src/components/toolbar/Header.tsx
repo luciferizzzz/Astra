@@ -1,6 +1,11 @@
 import logo from "@/assets/Astra-logo.svg";
 import { useAppStore, type ViewportPreset } from "@/store/app-store";
 import { useProjectStore } from "@/store/project-store";
+import {
+  CANVAS_ZOOM_MAX,
+  CANVAS_ZOOM_MIN,
+  formatZoom,
+} from "../../../../shared/zoom";
 
 /**
  * The application toolbar.
@@ -25,6 +30,10 @@ export default function Header() {
   const setViewport = useAppStore((state) => state.setViewport);
   const mode = useAppStore((state) => state.mode);
   const togglePreview = useAppStore((state) => state.togglePreview);
+  const zoom = useAppStore((state) => state.zoom);
+  const zoomIn = useAppStore((state) => state.zoomIn);
+  const zoomOut = useAppStore((state) => state.zoomOut);
+  const resetZoom = useAppStore((state) => state.resetZoom);
   const openSettings = useAppStore((state) => state.openSettings);
   const projectName = useProjectStore((state) => state.name);
   const entryPoint = useProjectStore((state) => state.entryPoint);
@@ -118,6 +127,43 @@ export default function Header() {
               </button>
             );
           })}
+        </div>
+
+        <div className="flex items-center gap-1" role="group" aria-label="Zoom">
+          <button
+            type="button"
+            title="Zoom out"
+            aria-label="Zoom out"
+            onClick={zoomOut}
+            disabled={zoom <= CANVAS_ZOOM_MIN}
+            className={zoom <= CANVAS_ZOOM_MIN ? INERT_BUTTON : LIVE_BUTTON}
+          >
+            −
+          </button>
+          {/*
+            The percentage is the reset control: clicking "125%" returns to
+            actual size, which is the behaviour design tools and browsers share.
+          */}
+          <button
+            type="button"
+            title="Reset zoom to 100%"
+            aria-label="Reset zoom to 100%"
+            data-testid="canvas-zoom"
+            onClick={resetZoom}
+            className={LIVE_BUTTON}
+          >
+            {formatZoom(zoom)}
+          </button>
+          <button
+            type="button"
+            title="Zoom in"
+            aria-label="Zoom in"
+            onClick={zoomIn}
+            disabled={zoom >= CANVAS_ZOOM_MAX}
+            className={zoom >= CANVAS_ZOOM_MAX ? INERT_BUTTON : LIVE_BUTTON}
+          >
+            +
+          </button>
         </div>
 
         <div className="flex items-center gap-1" role="group" aria-label="Workspace">

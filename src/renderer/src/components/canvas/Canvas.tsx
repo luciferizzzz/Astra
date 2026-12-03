@@ -32,6 +32,7 @@ const VIEWPORT_LABELS = { desktop: "Desktop", tablet: "Tablet", mobile: "Mobile"
 export default function Canvas() {
   const viewport = useAppStore((state) => state.viewport);
   const mode = useAppStore((state) => state.mode);
+  const zoom = useAppStore((state) => state.zoom);
   const settingsOpen = useAppStore((state) => state.settingsOpen);
   const width = VIEWPORT_WIDTHS[viewport];
 
@@ -88,9 +89,10 @@ export default function Canvas() {
         entryPath: entryPoint,
         revision,
         mode,
+        zoom,
       })
       .catch(() => undefined);
-  }, [entryPoint, mode, revision, root, settingsOpen]);
+  }, [entryPoint, mode, revision, root, settingsOpen, zoom]);
 
   // Placement follows the element, not a render: a panel toggle or a window
   // resize changes the rectangle without changing anything React subscribes to.

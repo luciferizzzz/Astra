@@ -12,6 +12,7 @@
 
 import type { CanvasBounds, CanvasSurfaceRequest, PingRequest } from "../shared/ipc";
 import { coerceSettingValue, SETTINGS_KEYS, type AstraSettings } from "../shared/settings";
+import { CANVAS_ZOOM_DEFAULT, isCanvasZoom } from "../shared/zoom";
 import { normalizeRelativePath, UnsafePathError } from "./project-paths";
 
 /** Raised when a payload does not satisfy the contract. Carries no stack to the renderer beyond the message. */
@@ -239,6 +240,7 @@ export function validateCanvasSurfacePayload(
     entryPath: validateCanvasEntryPath(channel, record["entryPath"]),
     revision: validateRevision(channel, record["revision"]),
     mode: validateCanvasMode(channel, record["mode"]),
+    zoom: validateCanvasZoom(channel, record["zoom"]),
   };
 }
 
@@ -280,4 +282,24 @@ function validateCanvasMode(channel: string, value: unknown): "edit" | "preview"
   if (value === undefined || value === null) return "edit";
   if (value === "edit" || value === "preview") return value;
   throw new IpcValidationError(channel, `"mode" must be "edit" or "preview", received ${describe(value)}`);
+}
+
+/**
+ * Zoom crosses the boundary as a bounded factor.
+ *
+ * It never reaches the filesystem, but an unbounded value handed to
+ * `setZoomFactor` can make the preview unusable (a 0.01 factor renders the page
+ * as an unclickable speck) and is not something the UI can produce. Rejecting
+ * out-of-range values is cheaper to reason about than clamping them here: the
+ * renderer has the same ladder, so a disagreeing value is a bug worth seeing.
+ */
+function validateCanvasZoom(channel: string, value: unknown): number {
+  if (value === undefined || value === null) return CANVAS_ZOOM_DEFAULT;
+  if (!isCanvasZoom(value)) {
+    throw new IpcValidationError(
+      channel,
+      `"zoom" must be a finite factor in [0.5, 2], received ${describe(value)}`,
+    );
+  }
+  return value;
 }

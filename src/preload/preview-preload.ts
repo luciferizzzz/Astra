@@ -1,17 +1,20 @@
 import { ipcRenderer } from "electron";
 import { IPC_CHANNELS, type CanvasClickPayload } from "../shared/ipc";
 import { installHover } from "./hover-highlight";
+import { installCanvasPan } from "./canvas-pan";
 
 /**
  * Minimal preload for the sandboxed canvas renderer.
  *
- * The preview must report as little as possible, so this file does two things:
+ * The preview must report as little as possible, so this file only:
  * forward click coordinates from inside the project page to the main process,
- * which performs the hit-test (Option C from the Phase 2 planning), and paint a
- * local hover box for the element under the cursor (Phase 2.5 S2). The page
- * itself never learns a selector, never receives a reply, and has no bridge
- * back into Astra — if this preload were removed the canvas would still render,
- * it just could not be clicked and would not show hover feedback.
+ * which performs the hit-test (Option C from the Phase 2 planning); paint a
+ * local hover box for the element under the cursor (Phase 2.5 S2); and scroll
+ * the document on a middle-button drag (Phase 2.5 S3, pan = document scroll).
+ * The page itself never learns a selector, never receives a reply, and has no
+ * bridge back into Astra — if this preload were removed the canvas would still
+ * render, it just could not be clicked, would not show hover feedback, and
+ * would not pan by drag.
  *
  * Emitted as its own bundle (`out/preload/preview-preload.js`) because
  * `preview-posture.ts` points the view's `preload` at that path. The channel
@@ -31,6 +34,13 @@ let mode: CanvasMode = "edit";
 const hover = installHover(document);
 hover.setEnabled(mode === "edit");
 
+/**
+ * Middle-drag pan (Phase 2.5 S3). Installed in both modes: panning is how you
+ * look at the page, not how you edit it. The gesture only scrolls — no IPC, no
+ * source change.
+ */
+installCanvasPan(document, window);
+
 function setMode(next: unknown): void {
   if (next === "edit" || next === "preview") {
     mode = next;
@@ -40,6 +50,10 @@ function setMode(next: unknown): void {
 
 function reportClick(event: MouseEvent): void {
   try {
+    // Selection is a left-click action. Middle is pan (S3) and right is the
+    // page's own context/navigation behaviour in preview mode; neither should
+    // steal the selection or be cancelled here.
+    if (event.button !== 0) return;
     if (mode === "edit") {
       event.preventDefault();
     }
@@ -67,6 +81,17 @@ function preventSubmit(event: Event): void {
   }
 }
 
+/**
+ * Ctrl+wheel and trackpad pinch would let Chromium change the preview's zoom
+ * without the toolbar knowing, leaving the label at 100% while the page is at
+ * 150%. The canvas has exactly one zoom control (toolbar/menu, S3); gestures
+ * that bypass it are cancelled. Plain wheel is untouched — it is scrolling,
+ * i.e. pan.
+ */
+function blockGestureZoom(event: WheelEvent): void {
+  if (event.ctrlKey) event.preventDefault();
+}
+
 function install(): void {
   const capture: AddEventListenerOptions = { capture: true, passive: false };
   const onMode = (event: Event): void => {
@@ -75,6 +100,7 @@ function install(): void {
   };
 
   document.addEventListener("__astra:mode", onMode as EventListener);
+  document.addEventListener("wheel", blockGestureZoom, capture);
 
   const attach = (): void => {
     document.addEventListener("click", reportClick, capture);

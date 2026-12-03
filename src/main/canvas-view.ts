@@ -14,6 +14,7 @@ import {
 } from "./preview-protocol";
 import { IPC_CHANNELS, type CanvasClickPayload, type CanvasSelectionPayload } from "../shared/ipc";
 import type { CanvasBounds } from "../shared/ipc";
+import { CANVAS_ZOOM_DEFAULT, clampZoom } from "../shared/zoom";
 
 /**
  * The canvas surface: the site itself, painted by its own Electron renderer.
@@ -246,6 +247,7 @@ export interface CanvasView {
     bounds: CanvasBounds | null,
     revision: number,
     mode?: "edit" | "preview",
+    zoom?: number,
   ): void;
   /** Hides the surface without destroying it. */
   hide(): void;
@@ -257,6 +259,8 @@ export interface CanvasView {
   isVisible(): boolean;
   /** The rectangle the surface occupies, or `null` before it is shown. */
   currentBounds(): CanvasBounds | null;
+  /** The render scale last applied to the preview (`1` = 100%). */
+  currentZoom(): number;
   /** The renderer itself, for the main process and tests. `null` before `show`. */
   readonly contents: WebContentsView["webContents"] | null;
 }
@@ -286,7 +290,30 @@ export function createCanvasView(): CanvasView {
   let loadedPath: string | null = null;
   let loadedRevision = -1;
   let loadedMode: "edit" | "preview" = "edit";
+  let loadedZoom = CANVAS_ZOOM_DEFAULT;
   let visible = false;
+
+  /**
+   * Applies the render scale to the preview.
+   *
+   * `setZoomFactor` is Chromium's page zoom: layout stays flowing and the
+   * document is not rewritten, which is exactly the contract S3 was approved
+   * with (zoom = render scale, not an artboard). The value is kept so a reload
+   * or renderer recreation can reapply it — Chromium normally preserves zoom per
+   * origin, but relying on that would make the toolbar disagree with the canvas
+   * after a crash.
+   */
+  function applyZoom(contents: WebContentsView["webContents"], zoom: number): void {
+    if (contents.isDestroyed()) return;
+    const factor = clampZoom(zoom);
+    loadedZoom = factor;
+    if (Math.abs(contents.getZoomFactor() - factor) < 1e-4) return;
+    try {
+      contents.setZoomFactor(factor);
+    } catch {
+      // The renderer may be gone between the check and the call.
+    }
+  }
 
   async function pushModeToPreview(
     contents: WebContentsView["webContents"],
@@ -335,7 +362,13 @@ export function createCanvasView(): CanvasView {
       event.preventDefault();
     });
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    // Pinch/visual zoom is not the canvas zoom and would bypass the toolbar's
+    // state. Ctrl+wheel is additionally cancelled in the preview preload.
+    void contents.setVisualZoomLevelLimits(1, 1);
     contents.on("dom-ready", () => {
+      // Both are per-document facts: a reloaded project must come back in the
+      // mode and scale the toolbar is showing.
+      applyZoom(contents, loadedZoom);
       void pushModeToPreview(contents, loadedMode);
     });
 
@@ -352,6 +385,7 @@ export function createCanvasView(): CanvasView {
       loadedPath = null;
       loadedRevision = -1;
       loadedMode = "edit";
+      loadedZoom = CANVAS_ZOOM_DEFAULT;
       visible = false;
     });
 
@@ -566,7 +600,11 @@ export function createCanvasView(): CanvasView {
       return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
     },
 
-    show(root, relativePath, bounds, revision, mode = "edit") {
+    currentZoom() {
+      return loadedZoom;
+    },
+
+    show(root, relativePath, bounds, revision, mode = "edit", zoom = CANVAS_ZOOM_DEFAULT) {
       // A hidden request must not build a renderer: the view is created lazily
       // on first display, so "hide the canvas" is never a reason to spend a
       // process.
@@ -586,6 +624,10 @@ export function createCanvasView(): CanvasView {
       const nextMode = mode === "preview" ? "preview" : "edit";
       const modeChanged = loadedMode !== nextMode;
       loadedMode = nextMode;
+
+      // Zoom is view-only: it never sets `needsLoad`, so changing it must not
+      // throw away scroll position, selection, or the loaded document.
+      applyZoom(contents, zoom);
 
       const needsLoad =
         loadedRoot !== root || loadedPath !== relativePath || loadedRevision !== revision;
@@ -628,6 +670,7 @@ export function createCanvasView(): CanvasView {
       loadedPath = null;
       loadedRevision = -1;
       loadedMode = "edit";
+      loadedZoom = CANVAS_ZOOM_DEFAULT;
       visible = false;
     },
   };

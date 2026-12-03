@@ -170,10 +170,23 @@ describe("buildMenuTemplate — View", () => {
     expect(spy.onCommand).toHaveBeenCalledWith(MENU_COMMANDS.togglePreview);
   });
 
-  it("keeps zoom disabled until the canvas renders", () => {
-    const items = view();
-    expect(itemNamed(items, "Zoom In").enabled).toBe(false);
-    expect(itemNamed(items, "Actual Size").enabled).toBe(false);
+  it("runs the live zoom commands and keeps Zoom to Fit deferred", () => {
+    const spy = handlers();
+    const items = submenuOf(menu({ handlers: spy, isDevelopment: false }), "View");
+
+    expect(itemNamed(items, "Zoom In").enabled).not.toBe(false);
+    expect(itemNamed(items, "Zoom Out").enabled).not.toBe(false);
+    expect(itemNamed(items, "Actual Size").enabled).not.toBe(false);
+    expect(itemNamed(items, "Zoom to Fit").enabled).toBe(false);
+
+    click(itemNamed(items, "Zoom In"));
+    click(itemNamed(items, "Zoom Out"));
+    click(itemNamed(items, "Actual Size"));
+    expect(spy.onCommand.mock.calls.map(([command]) => command)).toEqual([
+      MENU_COMMANDS.zoomIn,
+      MENU_COMMANDS.zoomOut,
+      MENU_COMMANDS.zoomReset,
+    ]);
   });
 
   it("only offers Reload and Developer Tools in development", () => {

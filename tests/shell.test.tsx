@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/App";
 import { useAppStore } from "@/store/app-store";
 import { useProjectStore } from "@/store/project-store";
+import { MENU_COMMANDS } from "../src/shared/ipc";
 import { DEFAULT_SETTINGS } from "../src/shared/settings";
 
 /**
@@ -23,6 +24,7 @@ beforeEach(() => {
     sidebarCollapsed: false,
     viewport: "desktop",
     mode: "edit",
+    zoom: 1,
   });
   useProjectStore.setState({
     root: null,
@@ -127,6 +129,60 @@ describe("App shell — viewport and preview", () => {
 
     expect(screen.getByTestId("canvas-mode")).toHaveTextContent("preview");
     expect(screen.getByTestId("status-mode")).toHaveTextContent("preview");
+  });
+
+  it("steps the canvas zoom and resets it to actual size", () => {
+    render(<App />);
+
+    expect(screen.getByTestId("canvas-zoom")).toHaveTextContent("100%");
+
+    fireEvent.click(screen.getByRole("button", { name: /^zoom in$/i }));
+    expect(screen.getByTestId("canvas-zoom")).toHaveTextContent("110%");
+
+    fireEvent.click(screen.getByRole("button", { name: /^zoom out$/i }));
+    expect(screen.getByTestId("canvas-zoom")).toHaveTextContent("100%");
+
+    fireEvent.click(screen.getByRole("button", { name: /^zoom in$/i }));
+    fireEvent.click(screen.getByTestId("canvas-zoom"));
+    expect(screen.getByTestId("canvas-zoom")).toHaveTextContent("100%");
+  });
+
+  it("applies zoom commands forwarded from the menu", () => {
+    act(() => {
+      useAppStore.getState().runCommand(MENU_COMMANDS.zoomIn);
+    });
+    expect(useAppStore.getState().zoom).toBe(1.1);
+
+    act(() => {
+      useAppStore.getState().runCommand(MENU_COMMANDS.zoomReset);
+    });
+    expect(useAppStore.getState().zoom).toBe(1);
+
+    act(() => {
+      useAppStore.getState().runCommand(MENU_COMMANDS.zoomOut);
+    });
+    expect(useAppStore.getState().zoom).toBe(0.9);
+  });
+
+  it("reports the zoom factor with the surface rectangle", async () => {
+    const setCanvasSurface = vi.fn().mockResolvedValue({ shown: true, relativePath: "index.html" });
+    Reflect.set(window, "astra", {
+      ping: async () => ({ pong: true, nonce: "renderer-ready" }),
+      getAppVersion: async () => "0.1.0",
+      setCanvasSurface,
+    });
+    useProjectStore.setState({ root: "C:\\Projects\\site", entryPoint: "index.html" });
+
+    render(<App />);
+    await vi.waitFor(() => {
+      expect(setCanvasSurface).toHaveBeenCalled();
+    });
+    expect(setCanvasSurface.mock.calls.at(-1)?.[0].zoom).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /^zoom in$/i }));
+    await vi.waitFor(() => {
+      expect(setCanvasSurface.mock.calls.at(-1)?.[0].zoom).toBe(1.1);
+    });
   });
 });
 

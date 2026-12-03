@@ -307,6 +307,7 @@ function installPreviewTestSeam(): void {
       visible: boolean;
       bounds: { x: number; y: number; width: number; height: number } | null;
       webContentsId: number | null;
+      zoom: number;
     };
   };
   scope.__astraOpenPreview = (url) => openPreview(url).id;
@@ -320,6 +321,7 @@ function installPreviewTestSeam(): void {
       visible: canvas.isVisible(),
       bounds: canvas.currentBounds(),
       webContentsId: contents?.id ?? null,
+      zoom: canvas.currentZoom(),
     };
   };
 }
