@@ -13,6 +13,56 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Canvas zoom & pan (2026-12-03)
+
+#### Added
+
+- **The canvas can be zoomed without touching the project.** `CanvasSurfaceRequest` gained an optional
+  `zoom` factor (`0.5`–`2`, `1` = 100%, absent → `1`) that rides the existing `astra:canvas:surface`
+  channel. The main process applies it with `webContents.setZoomFactor()`, so it is real Chromium page
+  zoom: the layout stays flowing and `window.innerWidth` in the preview genuinely shrinks or grows.
+  It is deliberately not `transform: scale()`, which would change coordinates without changing layout,
+  and it is not an infinite canvas/artboard.
+- **Toolbar and View menu own the zoom.** `Header.tsx` renders a Zoom group — `Zoom out`, a percentage
+  button (`data-testid="canvas-zoom"`, click resets to 100%) and `Zoom in` — walking a fixed ladder in
+  `src/shared/zoom.ts`: `[0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]`. The View menu's
+  `Actual Size` (`CmdOrCtrl+0`), `Zoom In` (`CmdOrCtrl+Plus`), and `Zoom Out` (`CmdOrCtrl+-`) send the
+  same three commands. `Zoom to Fit` stays disabled.
+- **Middle-button drag pans the document.** `src/preload/canvas-pan.ts` turns a middle-button drag into
+  `window.scrollBy(-dx, -dy)`; wheel and scrollbar scrolling remain native. Left-click still selects,
+  so panning never changes the selection. No IPC is involved.
+
+#### Changed
+
+- **Selection is left-click only.** `preview-preload.ts` ignores clicks where `event.button !== 0`,
+  because middle-drag now pans.
+- **Chromium's own zoom gesture is blocked.** `setVisualZoomLevelLimits(1, 1)` plus a capture-phase
+  `wheel` handler that `preventDefault()`s Ctrl+wheel (including trackpad pinch) keep the toolbar's
+  percentage label honest; the only zoom path is the toolbar and menu.
+- **Zoom does not reload the document.** It never touches `revision`, so scroll, selection, URL, and
+  the same `webContentsId` survive every step and every window resize; `dom-ready` re-applies the stored
+  factor after a reload.
+
+#### Notes
+
+- **No new IPC channel, bridge, CSP change, or file access.** `zoom` is one more field on an existing
+  payload (so `assertTrustedSender` and the validator still gate it), pan only scrolls the preview's own
+  window, and no project source is read or written — S3-6 asserts the source file hash is unchanged.
+- **Untrusted values are rejected.** `validateCanvasZoom` accepts only finite numbers in `[0.5, 2]`;
+  out-of-range or non-numeric payloads raise `IpcValidationError` instead of coercing.
+- Unit tests: `tests/zoom.test.ts` (ladder/bounds/`nextZoom`/`formatZoom`) and `tests/canvas-pan.test.ts`
+  (scroll direction, button filtering, `preventDefault`, dispose), plus extensions to
+  `project-validation`, `menu`, and `shell`. `e2e/canvas-zoom.spec.ts` drives real input through
+  `webContents.sendInputEvent` (S3-1…S3-7): zoom shrinks `window.innerWidth` and clamps at 50%, reset
+  returns to 100%, zoom survives resize without reload, selection is correct at 125%, middle-drag pans
+  with the source hash intact, and Ctrl+wheel does not change the Astra zoom.
+- Two e2e traps are documented in the spec: `sendInputEvent` wheel `deltaY` is inverted relative to
+  scroll direction, and at zoom ≠ 1 click coordinates are DIP while `getBoundingClientRect` is CSS px
+  (the helper multiplies by the zoom factor).
+- Gates: lint 0 · typecheck 0 · vitest **353/353** (29 files, was 335/335/27) · e2e **49/49** (was
+  42/42) · `npm run build` OK · `npm run dev` boots to "starting electron app...". **Not in `0.1.1`**;
+  no build, tag, or installer was produced.
+
 ### Hover highlight (2026-12-02)
 
 #### Added
