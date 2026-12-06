@@ -50,6 +50,22 @@ export default function Inspector() {
                 {selection.className ? `.${selection.className.replace(/\s+/g, ".")}` : ""}
               </div>
             </div>
+            {(selection.members?.length ?? 0) > 1 ? (
+              <div>
+                <div className="text-fg-subtle">Selection</div>
+                <div data-testid="inspector-selection-count" className="text-fg">
+                  {selection.members?.length} elements
+                </div>
+                <ul className="mt-1 flex flex-col gap-0.5 text-[10px] text-fg-faint">
+                  {selection.members?.map((member) => (
+                    <li key={member.selector} className="truncate" title={member.selector}>
+                      {member.tagName.toLowerCase()}
+                      {member.id ? `#${member.id}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {selection.path && selection.path.length > 0 ? (
               <div>
                 <div className="text-fg-subtle">Path</div>

@@ -145,6 +145,37 @@ export default function Canvas() {
               {selection.tagName ? selection.tagName.toLowerCase() : ""}
               {selection.id ? `#${selection.id}` : ""}
             </span>
+            {/*
+              Breadcrumb (S4). It is the same `path` the inspector shows, read
+              from the primary (last) member of the selection set. Each segment
+              is a separate node so a long ancestry can be truncated without
+              losing the element the label above already names.
+            */}
+            {selection.path && selection.path.length > 0 ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <nav
+                  aria-label="Selection breadcrumb"
+                  data-testid="canvas-breadcrumb"
+                  className="flex min-w-0 items-center gap-1 overflow-hidden text-fg-faint"
+                >
+                  {selection.path.map((segment, index) => (
+                    <span key={`${segment}-${index}`} className="flex min-w-0 items-center gap-1">
+                      {index > 0 ? <span aria-hidden="true">›</span> : null}
+                      <span className="truncate">{segment}</span>
+                    </span>
+                  ))}
+                </nav>
+              </>
+            ) : null}
+            {(selection.members?.length ?? 0) > 1 ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span data-testid="canvas-selection-count" className="text-fg-muted">
+                  {selection.members?.length} selected
+                </span>
+              </>
+            ) : null}
           </>
         ) : null}
       </div>

@@ -68,6 +68,12 @@ export const IPC_CHANNELS = {
   canvasSurface: "astra:canvas:surface",
   /** Preview (WebContentsView) → main: click coordinates from inside the page. */
   canvasClick: "astra:canvas:click",
+  /**
+   * Preview (WebContentsView) → main: a completed marquee drag. S4 — the
+   * preview sends the rectangle in document coordinates; the main process owns
+   * the hit-test and the selection set, exactly like a click.
+   */
+  canvasMarquee: "astra:canvas:marquee",
   /** Main → renderer: element selected in canvas (path + metadata). */
   canvasSelection: "astra:canvas:selection",
   /** UI → main: request DOM tree snapshot from canvas for layer tree. */
@@ -261,8 +267,55 @@ export interface CanvasClickPayload {
   readonly altKey: boolean;
   readonly ctrlKey: boolean;
   readonly metaKey: boolean;
+  /**
+   * `Shift`+click extends or toggles the selection instead of replacing it
+   * (S4). The main process is the owner of the selection set; the preview only
+   * reports the modifier it saw.
+   */
   readonly shiftKey: boolean;
   readonly tagName: string | null;
+}
+
+/**
+ * A completed marquee drag, forwarded from the preview preload (S4).
+ *
+ * Coordinates are document-space so a scroll during the drag cannot make the
+ * rectangle describe a different part of the page. The rectangle is normalised
+ * by the main process; the preview sends the two corners as the user drew them.
+ */
+export interface CanvasMarqueePayload {
+  readonly startDocX: number;
+  readonly startDocY: number;
+  readonly endDocX: number;
+  readonly endDocY: number;
+  /** `Shift` adds the enclosed elements to the current selection. */
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+}
+
+/** A rectangle in CSS pixels, in the document whose element was measured. */
+export interface CanvasRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * One element in a selection set. The fields deliberately mirror the primary
+ * fields of `CanvasSelectionPayload`, so a member can become the primary
+ * selection without a translation step.
+ */
+export interface CanvasSelectionMember {
+  readonly selector: string;
+  readonly tagName: string;
+  readonly id: string | null;
+  readonly className: string | null;
+  readonly rect: CanvasRect;
+  /** Ancestry, body-first: `body > section#hero > a.video`. S4 breadcrumb. */
+  readonly path: readonly string[];
 }
 
 /** Selection result reported to the UI (FR-C02/C06). */
@@ -272,11 +325,20 @@ export interface CanvasSelectionPayload {
   readonly tagName?: string;
   readonly id?: string | null;
   readonly className?: string | null;
-  readonly rect?: { x: number; y: number; width: number; height: number };
-  readonly path?: string[];
+  readonly rect?: CanvasRect;
+  readonly path?: readonly string[];
   readonly reason?: string;
   /** Source that initiated the selection to prevent ping-pong loops. */
   readonly source?: "canvas" | "tree" | "programmatic";
+  /**
+   * The whole selection set, oldest first (S4). The primary fields above mirror
+   * the *last* member — the one a single-selection consumer should show.
+   * A payload without `members` is a legacy single selection and is treated as
+   * a one-element set by consumers.
+   */
+  readonly members?: readonly CanvasSelectionMember[];
+  /** Number of selected elements. Mirrors `members.length` when present. */
+  readonly count?: number;
 }
 
 /** Payload for `astra:canvas:select-by-selector`. */

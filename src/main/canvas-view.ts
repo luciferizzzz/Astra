@@ -12,9 +12,22 @@ import {
   relativePathFromPreviewUrl,
   toWholePixels,
 } from "./preview-protocol";
-import { IPC_CHANNELS, type CanvasClickPayload, type CanvasSelectionPayload } from "../shared/ipc";
-import type { CanvasBounds } from "../shared/ipc";
+import {
+  IPC_CHANNELS,
+  type CanvasBounds,
+  type CanvasClickPayload,
+  type CanvasMarqueePayload,
+  type CanvasSelectionMember,
+  type CanvasSelectionPayload,
+} from "../shared/ipc";
 import { CANVAS_ZOOM_DEFAULT, clampZoom } from "../shared/zoom";
+import {
+  applyClickSelection,
+  applyMarqueeSelection,
+  buildSelectionPayload,
+  isSelectionMember,
+  memberFromHit,
+} from "./canvas-selection";
 
 /**
  * The canvas surface: the site itself, painted by its own Electron renderer.
@@ -121,92 +134,256 @@ function securityHeaders(): Record<string, string> {
 }
 
 /**
- * The element the canvas injects into the project document to mark a selection.
+ * The elements the canvas injects into the project document to mark a
+ * selection set (Phase 2.5 S4 widened this from one element to a set).
  *
- * The outline has to live *inside* the preview renderer, not in the UI document:
+ * Outlines have to live *inside* the preview renderer, not in the UI document:
  * the view is composited above the window's web contents, so an absolutely
  * positioned `<div>` in `Canvas.tsx` would always be hidden behind the site it
- * is supposed to mark. Painting it here also means the coordinates come from
+ * is supposed to mark. Painting them here also means the coordinates come from
  * the document that measured them — no DIP/CSS-pixel conversion, no lag while
  * the UI re-renders.
  *
- * Nothing about this element touches the project's own files: it is created at
- * runtime, has `pointer-events: none`, and disappears with the document.
+ * Nothing about these elements touches the project's own files: they are
+ * created at runtime, have `pointer-events: none`, and disappear with the
+ * document.
  */
 const OUTLINE_ELEMENT_ID = "__astra_selection_outline";
 
-/** The label a selection's outline carries, e.g. `section#hero`. */
-function outlineLabel(selection: CanvasSelectionPayload): string {
-  const tag = (selection.tagName ?? "").toLowerCase();
+/** The label an outline carries, e.g. `section#hero`. */
+function outlineLabel(member: CanvasSelectionMember): string {
+  const tag = member.tagName.toLowerCase();
   if (tag === "") return "";
-  return selection.id ? `${tag}#${selection.id}` : tag;
+  return member.id ? `${tag}#${member.id}` : tag;
 }
 
-/** Script that replaces (or clears) the in-canvas selection outline. */
-function outlineScript(selection: CanvasSelectionPayload): string {
+/**
+ * Script that replaces every in-canvas selection outline with `members`.
+ *
+ * The primary (last) member keeps the canonical id `__astra_selection_outline`
+ * so readers written against S1–S3 keep finding the element they expect; the
+ * others get a stable suffix. The whole set is removed first, so a marquee that
+ * selects fewer elements than the last one cannot leave a stale box behind.
+ */
+function outlineScript(members: readonly CanvasSelectionMember[]): string {
+  const items = members.map((member) => ({ rect: member.rect, label: outlineLabel(member) }));
   return `(function(){
     var id = ${JSON.stringify(OUTLINE_ELEMENT_ID)};
-    var previous = document.getElementById(id);
-    if (previous && previous.parentNode) previous.parentNode.removeChild(previous);
-    var rect = ${JSON.stringify(selection.rect ?? null)};
-    var label = ${JSON.stringify(outlineLabel(selection))};
-    if (!rect || !document.documentElement) return false;
-
-    var box = document.createElement('div');
-    box.id = id;
-    box.setAttribute('data-astra-overlay', 'selection');
-    box.style.cssText = [
-      'position:absolute',
-      'pointer-events:none',
-      'z-index:2147483647',
-      'box-sizing:border-box',
-      'border:1px solid #4f9bff',
-      'background:rgba(79,155,255,0.10)'
-    ].join(';');
-    box.style.left = (rect.x + window.scrollX) + 'px';
-    box.style.top = (rect.y + window.scrollY) + 'px';
-    box.style.width = rect.width + 'px';
-    box.style.height = rect.height + 'px';
-
-    if (label) {
-      var tag = document.createElement('span');
-      tag.textContent = label;
-      tag.style.cssText = [
-        'position:absolute',
-        'left:-1px',
-        'top:-17px',
-        'padding:0 4px',
-        'line-height:16px',
-        'font:10px/16px system-ui,sans-serif',
-        'color:#fff',
-        'background:#4f9bff',
-        'border-radius:2px',
-        'white-space:nowrap'
-      ].join(';');
-      box.appendChild(tag);
+    var previous = document.querySelectorAll('[data-astra-overlay="selection"]');
+    for (var p = previous.length - 1; p >= 0; p -= 1) {
+      var old = previous[p];
+      if (old.parentNode) old.parentNode.removeChild(old);
     }
+    var items = ${JSON.stringify(items)};
+    if (!document.documentElement || items.length === 0) return false;
 
-    document.documentElement.appendChild(box);
+    for (var i = 0; i < items.length; i += 1) {
+      var item = items[i];
+      var rect = item.rect;
+      if (!rect) continue;
+
+      var box = document.createElement('div');
+      // The last item is the primary selection: the one the inspector and the
+      // chrome label describe, and the one legacy readers look up by id.
+      box.id = i === items.length - 1 ? id : (id + '_' + i);
+      box.setAttribute('data-astra-overlay', 'selection');
+      box.style.cssText = [
+        'position:absolute',
+        'pointer-events:none',
+        'z-index:2147483647',
+        'box-sizing:border-box',
+        'border:1px solid #4f9bff',
+        'background:rgba(79,155,255,0.10)'
+      ].join(';');
+      box.style.left = (rect.x + window.scrollX) + 'px';
+      box.style.top = (rect.y + window.scrollY) + 'px';
+      box.style.width = rect.width + 'px';
+      box.style.height = rect.height + 'px';
+
+      if (item.label) {
+        var tag = document.createElement('span');
+        tag.textContent = item.label;
+        tag.style.cssText = [
+          'position:absolute',
+          'left:-1px',
+          'top:-17px',
+          'padding:0 4px',
+          'line-height:16px',
+          'font:10px/16px system-ui,sans-serif',
+          'color:#fff',
+          'background:#4f9bff',
+          'border-radius:2px',
+          'white-space:nowrap'
+        ].join(';');
+        box.appendChild(tag);
+      }
+
+      document.documentElement.appendChild(box);
+    }
     return true;
   })()`;
 }
 
 /**
- * Paints the selection outline inside the preview.
+ * Paints the whole selection set inside the preview.
  *
  * Failure is swallowed on purpose: an outline is feedback, never a gate. If the
  * document navigated away between hit-test and paint, the selection has already
  * been reported to the UI and must not be turned into an error it never caused.
  */
-async function paintOutline(
+async function paintOutlines(
   contents: WebContentsView["webContents"],
-  selection: CanvasSelectionPayload,
+  members: readonly CanvasSelectionMember[],
 ): Promise<void> {
   try {
-    await contents.executeJavaScript(outlineScript(selection));
+    await contents.executeJavaScript(outlineScript(members));
   } catch {
     // cosmetic only
   }
+}
+
+/**
+ * The element-description helpers every page script shares.
+ *
+ * There are three callers now — click, marquee and select-by-selector — and
+ * they must agree on what an element's address and ancestry are, because the
+ * breadcrumb and the layer tree compare their output. One string, injected into
+ * each script, is cheaper to keep honest than three copies that drift.
+ */
+const PAGE_HELPERS = `
+  function astraSelector(e) {
+    if (!e || e === document.documentElement) return e && e.tagName ? e.tagName.toLowerCase() : '';
+    var name = e.tagName.toLowerCase();
+    if (e.id) return name + '#' + e.id;
+    var p = e.parentElement;
+    if (!p) return name;
+    var idx = 1;
+    var sib = e.previousElementSibling;
+    while (sib) { if (sib.tagName === e.tagName) idx += 1; sib = sib.previousElementSibling; }
+    return astraSelector(p) + ' > ' + name + ':nth-of-type(' + idx + ')';
+  }
+  function astraPath(e, acc) {
+    if (!e) return acc;
+    if (e === document.body || e === document.documentElement) {
+      if (e.tagName) acc.unshift(e.tagName.toLowerCase());
+      return acc;
+    }
+    acc.unshift(e.tagName.toLowerCase() + (e.id ? ('#' + e.id) : ''));
+    return astraPath(e.parentElement, acc);
+  }
+  function astraMember(el) {
+    var r = el.getBoundingClientRect();
+    return {
+      selector: astraSelector(el),
+      tagName: el.tagName,
+      id: el.id || null,
+      className: el.getAttribute('class'),
+      rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+      path: astraPath(el, [])
+    };
+  }
+  function astraIsOverlay(el) {
+    try { return el.closest('[data-astra-overlay]') !== null; } catch (e) { return false; }
+  }
+  function astraIsSkipped(el) {
+    var tag = (el.tagName || '').toLowerCase();
+    return tag === 'script' || tag === 'style' || tag === 'link' || tag === 'meta' || tag === 'head';
+  }
+  function astraIntersects(el, left, top, right, bottom) {
+    var r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    var dl = r.left + window.scrollX;
+    var dt = r.top + window.scrollY;
+    var dr = dl + r.width;
+    var db = dt + r.height;
+    return !(dr <= left || dl >= right || db <= top || dt >= bottom);
+  }
+`;
+
+/** Hit-tests one document-space point and describes the element under it. */
+function clickScript(docX: number, docY: number): string {
+  return `(function(){
+    try {
+      ${PAGE_HELPERS}
+      var x = ${docX} - window.scrollX;
+      var y = ${docY} - window.scrollY;
+      var el = document.elementFromPoint(x, y);
+      if (!el) return { found: false, reason: 'not-found' };
+      if (el === document.documentElement || el === document.body) {
+        return { found: false, reason: 'background' };
+      }
+      if (astraIsOverlay(el)) return { found: false, reason: 'overlay' };
+      var member = astraMember(el);
+      if (member.rect.width <= 0 || member.rect.height <= 0) {
+        return { found: false, reason: 'empty' };
+      }
+      return {
+        found: true,
+        selector: member.selector,
+        tagName: member.tagName,
+        id: member.id,
+        className: member.className,
+        rect: member.rect,
+        path: member.path
+      };
+    } catch (ex) { return { found: false, reason: String(ex) }; }
+  })()`;
+}
+
+/**
+ * Collects the *deepest* elements whose boxes intersect a document-space
+ * rectangle.
+ *
+ * "Deepest" is the rule that keeps a marquee from selecting `body` plus every
+ * wrapper on the way down. An element with a child that also intersects the
+ * rectangle is represented by that child; an element whose children are outside
+ * the rectangle is itself the sensible target. The 200 cap mirrors the
+ * main-process guard — a project with a huge DOM cannot make the reply
+ * unbounded.
+ */
+function marqueeScript(
+  startDocX: number,
+  startDocY: number,
+  endDocX: number,
+  endDocY: number,
+): string {
+  return `(function(){
+    try {
+      ${PAGE_HELPERS}
+      var left = Math.min(${startDocX}, ${endDocX});
+      var right = Math.max(${startDocX}, ${endDocX});
+      var top = Math.min(${startDocY}, ${endDocY});
+      var bottom = Math.max(${startDocY}, ${endDocY});
+      var all = document.body ? document.body.querySelectorAll('*') : [];
+      // First gather every element the rectangle touches (bounded), then keep
+      // only those that are not an ancestor of another candidate. Testing
+      // *direct* children alone is not enough: a wrapper can have a child
+      // outside the rectangle while a grandchild sits inside it, and the
+      // wrapper would wrongly survive. Descendant-aware filtering is what makes
+      // "deepest element wins" true rather than a special case.
+      var candidates = [];
+      for (var i = 0; i < all.length && candidates.length < 1000; i += 1) {
+        var el = all[i];
+        if (astraIsSkipped(el) || astraIsOverlay(el)) continue;
+        if (!astraIntersects(el, left, top, right, bottom)) continue;
+        candidates.push(el);
+      }
+
+      var members = [];
+      for (var c = 0; c < candidates.length && members.length < 200; c += 1) {
+        var candidate = candidates[c];
+        var wrapsAnother = false;
+        for (var d = 0; d < candidates.length; d += 1) {
+          var other = candidates[d];
+          if (other !== candidate && candidate.contains(other)) { wrapsAnother = true; break; }
+        }
+        if (wrapsAnother) continue;
+        members.push(astraMember(candidate));
+      }
+
+      return { found: members.length > 0, members: members };
+    } catch (ex) { return { found: false, members: [], reason: String(ex) }; }
+  })()`;
 }
 
 /**
@@ -294,6 +471,76 @@ export function createCanvasView(): CanvasView {
   let visible = false;
 
   /**
+   * The selection set, oldest first (S4). The main process owns it because it
+   * is also the party that paints the outlines and reloads the document; a set
+   * kept in the preview would die with every reload, and a set kept in the UI
+   * would be unable to mark members the UI has not seen.
+   */
+  let selection: CanvasSelectionMember[] = [];
+
+  /**
+   * Bumped whenever the preview document changes identity (navigation, crash,
+   * destroy). A hit-test is an `await` into the page, so a task that started
+   * against the old document can resolve after the new one is in place. Such a
+   * task must not publish selectors that now point at a different page, so it
+   * captures the generation and bails when it no longer matches.
+   */
+  let documentGeneration = 0;
+
+  /**
+   * Selection mutations run one at a time. Each is a hit-test round trip into
+   * the preview, and a `Shift`+click arriving before the previous paint
+   * finished would otherwise read a stale set and drop a member.
+   */
+  let selectionQueue: Promise<void> = Promise.resolve();
+
+  function enqueueSelection(task: () => Promise<void>): void {
+    selectionQueue = selectionQueue.then(task).catch(() => undefined);
+  }
+
+  /**
+   * Forgets the selection because the document that owned it is gone.
+   *
+   * Always bumps the generation so an in-flight hit-test is discarded. When
+   * `announce` is set and something was selected, the UI is told the set is
+   * empty — otherwise it would keep a breadcrumb that points at a page which no
+   * longer exists.
+   */
+  function forgetSelection(announce: boolean): void {
+    documentGeneration += 1;
+    const hadSelection = selection.length > 0;
+    selection = [];
+    if (announce && hadSelection) {
+      announceSelection(buildSelectionPayload([], "canvas"));
+    }
+  }
+
+  /** Sends one selection payload to every UI window that is still alive. */
+  function announceSelection(payload: CanvasSelectionPayload): void {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+        window.webContents.send(IPC_CHANNELS.canvasSelection, payload);
+      }
+    }
+  }
+
+  /**
+   * Paints `selection` and tells the UI what it now is.
+   *
+   * `generation` is captured by the caller so a task that lost the race with a
+   * document change does not announce stale state after its paint resolves.
+   */
+  async function publishSelection(
+    contents: WebContentsView["webContents"],
+    source: CanvasSelectionPayload["source"] = "canvas",
+    generation: number = documentGeneration,
+  ): Promise<void> {
+    await paintOutlines(contents, selection);
+    if (generation !== documentGeneration) return;
+    announceSelection(buildSelectionPayload(selection, source));
+  }
+
+  /**
    * Applies the render scale to the preview.
    *
    * `setZoomFactor` is Chromium's page zoom: layout stays flowing and the
@@ -370,6 +617,10 @@ export function createCanvasView(): CanvasView {
       // mode and scale the toolbar is showing.
       applyZoom(contents, loadedZoom);
       void pushModeToPreview(contents, loadedMode);
+      // A new document invalidates the old selection: its elements no longer
+      // exist. Bump the generation so an in-flight hit-test started against the
+      // previous document bails, and tell the UI if anything was selected.
+      forgetSelection(true);
     });
 
     // A preview renderer that dies takes the canvas with it: the dead view is
@@ -387,6 +638,7 @@ export function createCanvasView(): CanvasView {
       loadedMode = "edit";
       loadedZoom = CANVAS_ZOOM_DEFAULT;
       visible = false;
+      forgetSelection(true);
     });
 
     if (host !== null) host.addChildView(created);
@@ -394,76 +646,98 @@ export function createCanvasView(): CanvasView {
     return created;
   }
 
-  // Listen for clicks from preview preload
+  // Preview -> main: one click. The main process hit-tests and owns the set.
   try {
-    ipcMain.on(IPC_CHANNELS.canvasClick, async (_event, payload: CanvasClickPayload) => {
-      const targetView = view;
-      if (targetView === null || targetView.webContents.isDestroyed()) return;
-      if (!visible) return;
-      const contents = targetView.webContents;
+    ipcMain.on(IPC_CHANNELS.canvasClick, (_event, payload: CanvasClickPayload) => {
+      enqueueSelection(async () => {
+        const targetView = view;
+        if (targetView === null || targetView.webContents.isDestroyed()) return;
+        if (!visible) return;
+        const contents = targetView.webContents;
+        const generation = documentGeneration;
 
-      // Hit-test: find element at coordinates. Run in page context.
-      const docX = Number((payload as { docX?: unknown }).docX);
-      const docY = Number((payload as { docY?: unknown }).docY);
-      if (!Number.isFinite(docX) || !Number.isFinite(docY)) return;
-      const script = `(function(){
+        const docX = Number((payload as { docX?: unknown })?.docX);
+        const docY = Number((payload as { docY?: unknown })?.docY);
+        if (!Number.isFinite(docX) || !Number.isFinite(docY)) return;
+        const additive = (payload as { shiftKey?: unknown })?.shiftKey === true;
+
+        let hit: CanvasSelectionPayload;
         try {
-          var docX = ${docX};
-          var docY = ${docY};
-          var x = docX - window.scrollX;
-          var y = docY - window.scrollY;
-          var el = document.elementFromPoint(x, y);
-          if (!el) return {found:false, reason:"not-found"};
-          // Build a simple selector/path
-          function selector(e){
-            if (!e || e === document.documentElement) return e.tagName.toLowerCase();
-            var name = e.tagName.toLowerCase();
-            if (e.id) return name + '#' + e.id;
-            var p = e.parentElement;
-            if (!p) return name;
-            var idx = 1;
-            var sib = e.previousElementSibling;
-            while(sib){ if(sib.tagName===e.tagName) idx++; sib = sib.previousElementSibling; }
-            return selector(p) + ' > ' + name + ':nth-of-type(' + idx + ')';
+          hit = (await contents.executeJavaScript(clickScript(docX, docY))) as CanvasSelectionPayload;
+        } catch {
+          // The document changed under us, or the page threw. Keep the set the
+          // UI already shows rather than inventing an empty one.
+          if (generation === documentGeneration) {
+            announceSelection(buildSelectionPayload(selection, "canvas"));
           }
-          function path(e, acc){
-            if (!e || e === document.body || e === document.documentElement) { acc.unshift(e.tagName.toLowerCase()); return acc; }
-            acc.unshift(e.tagName.toLowerCase() + (e.id?('#'+e.id):''));
-            return path(e.parentElement, acc);
-          }
-          var r = el.getBoundingClientRect();
-          return {
-            found: true,
-            selector: selector(el),
-            tagName: el.tagName,
-            id: el.id || null,
-            className: el.getAttribute('class'),
-            rect: {x: r.left, y: r.top, width: r.width, height: r.height},
-            path: path(el, [])
-          };
-        } catch(ex){ return {found:false, reason:String(ex)}; }
-      })();`;
+          return;
+        }
 
-      try {
-        const result = (await contents.executeJavaScript(script)) as CanvasSelectionPayload;
-        // Paint before announcing: the UI and the canvas then show the same
-        // element by the time the tree and inspector update.
-        if (result?.found) await paintOutline(contents, result);
-        // Send to all BrowserWindows (renderer)
-        const wins = BrowserWindow.getAllWindows();
-        for (const w of wins) {
-          if (!w.isDestroyed()) {
-            w.webContents.send(IPC_CHANNELS.canvasSelection, result);
-          }
+        // A navigation during the hit-test means this result describes a page
+        // that is no longer the one on screen — publish nothing.
+        if (generation !== documentGeneration) return;
+
+        const member = memberFromHit(hit);
+        if (member !== null) {
+          selection = applyClickSelection(selection, member, additive);
+        } else {
+          // A click on the background is the gesture that clears a set. A
+          // malformed hit (an exception inside the page) is not: leave the set
+          // alone rather than erasing a selection over a transient failure.
+          const reason = hit?.reason;
+          const onBackground =
+            reason === "background" ||
+            reason === "not-found" ||
+            reason === "overlay" ||
+            reason === "empty";
+          if (onBackground && !additive) selection = [];
         }
-      } catch {
-        const wins = BrowserWindow.getAllWindows();
-        for (const w of wins) {
-          if (!w.isDestroyed()) {
-            w.webContents.send(IPC_CHANNELS.canvasSelection, { found: false, reason: "error" });
-          }
+
+        await publishSelection(contents, "canvas", generation);
+      });
+    });
+
+    // Preview -> main: a completed marquee. Same ownership rule as a click.
+    ipcMain.on(IPC_CHANNELS.canvasMarquee, (_event, payload: CanvasMarqueePayload) => {
+      enqueueSelection(async () => {
+        const targetView = view;
+        if (targetView === null || targetView.webContents.isDestroyed()) return;
+        if (!visible) return;
+        const contents = targetView.webContents;
+        const generation = documentGeneration;
+
+        const startDocX = Number((payload as { startDocX?: unknown })?.startDocX);
+        const startDocY = Number((payload as { startDocY?: unknown })?.startDocY);
+        const endDocX = Number((payload as { endDocX?: unknown })?.endDocX);
+        const endDocY = Number((payload as { endDocY?: unknown })?.endDocY);
+        if (
+          !Number.isFinite(startDocX) ||
+          !Number.isFinite(startDocY) ||
+          !Number.isFinite(endDocX) ||
+          !Number.isFinite(endDocY)
+        ) {
+          return;
         }
-      }
+        const additive = (payload as { shiftKey?: unknown })?.shiftKey === true;
+
+        let result: { readonly members?: unknown };
+        try {
+          result = (await contents.executeJavaScript(
+            marqueeScript(startDocX, startDocY, endDocX, endDocY),
+          )) as { readonly members?: unknown };
+        } catch {
+          if (generation === documentGeneration) {
+            announceSelection(buildSelectionPayload(selection, "canvas"));
+          }
+          return;
+        }
+        if (generation !== documentGeneration) return;
+
+        const incoming = Array.isArray(result?.members) ? result.members : [];
+        const members = incoming.filter(isSelectionMember);
+        selection = applyMarqueeSelection(selection, members, additive);
+        await publishSelection(contents, "canvas", generation);
+      });
     });
 
     ipcMain.handle(IPC_CHANNELS.canvasGetTree, async () => {
@@ -512,66 +786,71 @@ export function createCanvasView(): CanvasView {
       }
     });
 
-    // UI -> main: select element by selector for two-way sync (FR-C06)
-    ipcMain.on(IPC_CHANNELS.canvasSelectBySelector, async (_event, payload: { selector?: string; source?: string } | string) => {
-      const targetView = view;
-      if (targetView === null || targetView.webContents.isDestroyed()) return;
-      if (!visible) return;
-      const contents = targetView.webContents;
-      const selector = typeof payload === "string" ? payload : (payload?.selector || "");
-      const source = typeof payload === "object" && payload?.source ? payload.source : "tree";
-      if (!selector) {
-        const wins = BrowserWindow.getAllWindows();
-        for (const w of wins) {
-          if (!w.isDestroyed()) {
-            w.webContents.send(IPC_CHANNELS.canvasSelection, { found: false, reason: "empty-selector", source: source as any });
+    // UI -> main: select element by selector for two-way sync (FR-C06).
+    // A tree click is a single selection: it replaces the set, exactly like a
+    // plain canvas click, so the two directions stay symmetrical.
+    ipcMain.on(
+      IPC_CHANNELS.canvasSelectBySelector,
+      (_event, payload: { selector?: string; source?: string } | string) => {
+        enqueueSelection(async () => {
+          const targetView = view;
+          if (targetView === null || targetView.webContents.isDestroyed()) return;
+          if (!visible) return;
+          const contents = targetView.webContents;
+          const generation = documentGeneration;
+
+          const objectPayload = typeof payload === "object" && payload !== null ? payload : null;
+          const selector =
+            typeof payload === "string" ? payload : (objectPayload?.selector ?? "");
+          const rawSource = objectPayload?.source;
+          const source: CanvasSelectionPayload["source"] =
+            rawSource === "canvas" || rawSource === "programmatic" ? rawSource : "tree";
+
+          if (!selector) {
+            selection = [];
+            await publishSelection(contents, source, generation);
+            return;
           }
-        }
-        return;
-      }
-      const script = `(function(){
-        try {
-          var sel = ${JSON.stringify(selector)};
-          var el = document.querySelector(sel);
-          if (!el) return {found:false, reason:"not-found", selector: sel};
-          function buildPath(e, acc){
-            if (!e || e === document.body || e === document.documentElement) { acc.unshift(e.tagName.toLowerCase()); return acc; }
-            acc.unshift(e.tagName.toLowerCase() + (e.id?('#'+e.id):''));
-            return buildPath(e.parentElement, acc);
+
+          const script = `(function(){
+            try {
+              ${PAGE_HELPERS}
+              var sel = ${JSON.stringify(selector)};
+              var el = document.querySelector(sel);
+              if (!el) return { found: false, reason: 'not-found', selector: sel };
+              // Scroll first, measure second: a rectangle captured before
+              // scrollIntoView describes where the element *was*.
+              try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
+              var member = astraMember(el);
+              return {
+                found: true,
+                selector: sel,
+                tagName: member.tagName,
+                id: member.id,
+                className: member.className,
+                rect: member.rect,
+                path: member.path
+              };
+            } catch (ex) { return { found: false, reason: String(ex) }; }
+          })();`;
+
+          let result: CanvasSelectionPayload;
+          try {
+            result = (await contents.executeJavaScript(script)) as CanvasSelectionPayload;
+          } catch {
+            if (generation === documentGeneration) {
+              announceSelection(buildSelectionPayload(selection, source));
+            }
+            return;
           }
-          // Scroll first, measure second: a rectangle captured before
-          // scrollIntoView describes where the element *was*.
-          try { el.scrollIntoView({block:'nearest', inline:'nearest'}); } catch(e){}
-          var r = el.getBoundingClientRect();
-          return {
-            found: true,
-            selector: sel,
-            tagName: el.tagName,
-            id: el.id || null,
-            className: el.getAttribute('class'),
-            rect: {x: r.left, y: r.top, width: r.width, height: r.height},
-            path: buildPath(el, [])
-          };
-        } catch(ex){ return {found:false, reason:String(ex)}; }
-      })();`;
-      try {
-        const result = (await contents.executeJavaScript(script)) as CanvasSelectionPayload;
-        if (result?.found) await paintOutline(contents, result);
-        const wins = BrowserWindow.getAllWindows();
-        for (const w of wins) {
-          if (!w.isDestroyed()) {
-            w.webContents.send(IPC_CHANNELS.canvasSelection, { ...result, source: source as any });
-          }
-        }
-      } catch {
-        const wins = BrowserWindow.getAllWindows();
-        for (const w of wins) {
-          if (!w.isDestroyed()) {
-            w.webContents.send(IPC_CHANNELS.canvasSelection, { found: false, reason: "error", source: source as any });
-          }
-        }
-      }
-    });
+          if (generation !== documentGeneration) return;
+
+          const member = memberFromHit(result);
+          selection = member === null ? [] : [member];
+          await publishSelection(contents, source, generation);
+        });
+      },
+    );
   } catch {
     // ignore if already registered
   }
@@ -635,6 +914,10 @@ export function createCanvasView(): CanvasView {
         loadedRoot = root;
         loadedPath = relativePath;
         loadedRevision = revision;
+        // The document that owned the selected elements is going away. Bump the
+        // generation, drop the set, and tell the UI now: the replacement's
+        // `dom-ready` will find an empty set and stay quiet.
+        forgetSelection(true);
         // The path is encoded segment by segment, so a file whose *name* contains
         // a slash-like character cannot smuggle a path separator through.
         void contents.loadURL(previewUrlFor(relativePath));
@@ -672,6 +955,7 @@ export function createCanvasView(): CanvasView {
       loadedMode = "edit";
       loadedZoom = CANVAS_ZOOM_DEFAULT;
       visible = false;
+      forgetSelection(true);
     },
   };
 }

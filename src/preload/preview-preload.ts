@@ -2,6 +2,7 @@ import { ipcRenderer } from "electron";
 import { IPC_CHANNELS, type CanvasClickPayload } from "../shared/ipc";
 import { installHover } from "./hover-highlight";
 import { installCanvasPan } from "./canvas-pan";
+import { installMarqueeSelect } from "./marquee-select";
 
 /**
  * Minimal preload for the sandboxed canvas renderer.
@@ -9,12 +10,14 @@ import { installCanvasPan } from "./canvas-pan";
  * The preview must report as little as possible, so this file only:
  * forward click coordinates from inside the project page to the main process,
  * which performs the hit-test (Option C from the Phase 2 planning); paint a
- * local hover box for the element under the cursor (Phase 2.5 S2); and scroll
- * the document on a middle-button drag (Phase 2.5 S3, pan = document scroll).
+ * local hover box for the element under the cursor (Phase 2.5 S2); scroll
+ * the document on a middle-button drag (Phase 2.5 S3, pan = document scroll);
+ * and report a completed marquee drag (Phase 2.5 S4) without deciding what it
+ * selects.
  * The page itself never learns a selector, never receives a reply, and has no
  * bridge back into Astra — if this preload were removed the canvas would still
- * render, it just could not be clicked, would not show hover feedback, and
- * would not pan by drag.
+ * render, it just could not be clicked, would not show hover feedback, would
+ * not pan by drag, and could not be marquee-selected.
  *
  * Emitted as its own bundle (`out/preload/preview-preload.js`) because
  * `preview-posture.ts` points the view's `preload` at that path. The channel
@@ -41,10 +44,25 @@ hover.setEnabled(mode === "edit");
  */
 installCanvasPan(document, window);
 
+/**
+ * Marquee multi-select (Phase 2.5 S4). The rectangle is painted here, but the
+ * report is only two corners: the main process hit-tests and owns the set.
+ * Enabled only in `edit`, like hover.
+ */
+const marquee = installMarqueeSelect(document, window, (payload) => {
+  try {
+    ipcRenderer.send(IPC_CHANNELS.canvasMarquee, payload);
+  } catch {
+    // Never throw from inside the untrusted page.
+  }
+});
+marquee.setEnabled(mode === "edit");
+
 function setMode(next: unknown): void {
   if (next === "edit" || next === "preview") {
     mode = next;
     hover.setEnabled(mode === "edit");
+    marquee.setEnabled(mode === "edit");
   }
 }
 
@@ -54,6 +72,13 @@ function reportClick(event: MouseEvent): void {
     // page's own context/navigation behaviour in preview mode; neither should
     // steal the selection or be cancelled here.
     if (event.button !== 0) return;
+    // A left-button drag is a marquee (S4); the click Chromium emits on release
+    // is that gesture's tail. Consume it instead of replacing the marquee's
+    // selection with the element under the release point.
+    if (marquee.consumeClickSuppression()) {
+      event.preventDefault();
+      return;
+    }
     if (mode === "edit") {
       event.preventDefault();
     }
