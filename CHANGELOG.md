@@ -13,6 +13,61 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Canvas multi-select & breadcrumb (2026-12-06)
+
+#### Added
+
+- **The canvas selection is now a set, owned by the main process.** `src/main/canvas-selection.ts`
+  (pure, Electron-free) holds `applyClickSelection`, `applyMarqueeSelection`, `buildSelectionPayload`,
+  `isSelectionMember`, `isCanvasRect`, and `MAX_MARQUEE_MEMBERS = 200`. The set lives in
+  `canvas-view.ts` oldest-first, and the primary fields of `CanvasSelectionPayload` mirror the **last**
+  member, so the inspector, the canvas label, and existing single-selection consumers keep working.
+  `members`/`count` carry the whole set.
+- **`Shift`+click toggles.** A plain click replaces the set (even on an already-selected element);
+  `Shift`+click adds an absent element or removes a present one. Clicking the background, `body`, an
+  overlay, or a zero-size element clears the set when `Shift` is not held. A layer-tree click still
+  replaces the set with one member.
+- **Marquee.** `src/preload/marquee-select.ts` draws `#__astra_marquee` on a left-button drag
+  (`DRAG_THRESHOLD = 4` CSS px, `edit` mode only) and sends two document-space corners over the new
+  `astra:canvas:marquee` channel (`CanvasMarqueePayload`). The main process normalises the corners,
+  selects the **deepest** elements whose boxes intersect (candidate ancestors of another candidate are
+  dropped, so wrappers do not win), and caps the result at 200 members. `Shift` unions; an empty
+  marquee clears (plain) or is a no-op (`Shift`).
+- **The breadcrumb is now rendered.** `Canvas.tsx` renders `canvas-breadcrumb` from the primary
+  `CanvasSelectionPayload.path` and `canvas-selection-count` when more than one element is selected.
+  `Inspector.tsx` adds `inspector-selection-count` plus a member list. The path shown is the same
+  array both widgets read.
+- **Multiple in-canvas outlines.** `outlineScript` removes every previous outline and paints one per
+  member; the primary keeps the canonical `__astra_selection_outline` id, the others get
+  `__astra_selection_outline_<index>`.
+
+#### Changed
+
+- **Selection mutations are serialised.** `enqueueSelection` runs click, marquee, and
+  select-by-selector one at a time, because each is an `executeJavaScript` round trip and a burst of
+  `Shift`+clicks could otherwise read a stale set.
+- **A document generation token closes the navigation race.** `documentGeneration` increments on
+  navigation, `dom-ready`, crash, and destroy; a selection task drops its result if the token changed
+  before or after the hit-test/paint, so a result from the old document is never announced against the
+  new one.
+- **Failures preserve the set.** A click/marquee/select-by-selector that errors re-announces the
+  existing set instead of inventing an empty state; an empty selector now clears through
+  `publishSelection`, so the outlines disappear with it.
+
+#### Notes
+
+- **One new channel, preview → main, no reply.** `astra:canvas:marquee` is a `send`; the page never
+  learns a selector or receives a response. No `contextBridge`, Node, filesystem, network, CSP change,
+  or `frame-src 'none'` loosening. Every preview-supplied field is validated; `isCanvasRect` accepts
+  negative origins (partially scrolled elements) but rejects negative sizes and non-finite values.
+- Tests: `tests/canvas-selection.test.ts` and `tests/marquee-select.test.ts` (26 new), plus
+  `e2e/canvas-multiselect.spec.ts` (5 tests, real `webContents.sendInputEvent` input): `Shift`+click
+  extends/removes, plain click replaces, the marquee selects the two leaves and not their wrapper (its
+  release click does not override the result), and the breadcrumb equals the payload path.
+- Gates: lint 0 · typecheck 0 · vitest **379/379** (31 files, was 353/353/29) · e2e **54/54** (was
+  49/49) · `npm run build` OK · `npm run dev` boots cleanly (alive after 16 s, renderer on
+  `http://localhost:5173/`, no stderr). **Not in `0.1.1`**; no build, tag, or installer was produced.
+
 ### Canvas zoom & pan (2026-12-03)
 
 #### Added
