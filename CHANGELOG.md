@@ -13,6 +13,48 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Canvas layer tree live (2026-12-07)
+
+#### Added
+
+- **The layer tree now follows the preview DOM.** The preview preload installs a debounced
+  `MutationObserver` (`src/preload/dom-observer.ts`) and sends the new, payload-free
+  `astra:canvas:dom-changed` channel (`IPC_CHANNELS.canvasDomChanged`) when a relevant mutation
+  happens. It reports only *that* something changed: no tree, no selector, no reply channel.
+- **The main process rebuilds and pushes the snapshot.** On the signal, `canvas-view.ts` walks the
+  page with `executeJavaScript` (`src/main/canvas-tree.ts`), validates the reply and pushes it on the
+  existing `astra:canvas:tree` channel. The UI store subscribes through the new `onCanvasTree` bridge
+  method, so the Components panel updates without opening the tab or pressing Refresh.
+- **The tree script and the selection scripts share their addressing.** `PAGE_HELPERS` moved to
+  `src/main/page-helpers.ts`, so a tree node's `selector` is exactly the one a click or marquee
+  produces.
+
+#### Changed
+
+- **Noise is filtered before IPC.** Mutations inside Astra's own overlays (`[data-astra-overlay]`),
+  inside `<head>`, and text/comment-only childList changes are ignored; only `id` and `class`
+  attributes are observed. A burst is coalesced into one signal (`DOM_CHANGE_DELAY_MS = 150`).
+- **Rebuilds are single-flight.** A signal that arrives while a walk is in flight only marks the tree
+  dirty; at most one `executeJavaScript` walk is alive. A result whose `documentGeneration` changed,
+  or whose view was replaced/hidden/destroyed, is dropped. Navigation, crash and destroy clear the
+  tree (`{ root: null }`) instead of leaving the previous page's layers on screen.
+- **Snapshots are bounded.** `parseCanvasTreePayload` rejects a malformed or oversized tree
+  (`MAX_TREE_NODES = 5_000`, `MAX_TREE_DEPTH = 100`, `MAX_TREE_TEXT = 4_096`) rather than truncating
+  it; the UI keeps its previous snapshot on a rejected reply.
+
+#### Notes
+
+- **One new channel, preview → main, no reply.** It carries no payload. The main process also checks
+  that the sender is the canvas view's own webContents, so the UI cannot use it to make the main
+  process walk the preview. No `contextBridge`, Node, filesystem, network, CSP change, or
+  `frame-src 'none'` loosening.
+- Tests: `tests/dom-observer.test.ts` (8) and `tests/canvas-tree.test.ts` (10), plus
+  `e2e/layer-tree-live.spec.ts` (rename, insert and remove are visible without Refresh; the tree is
+  still a working selection surface afterwards).
+- Gates: lint 0 · typecheck 0 · vitest **397/397** (33 files, was 379/379/31) · e2e **55/55** (was
+  54/54) · `npm run build` OK · `npm run dev` boots cleanly (renderer on `http://localhost:5173/`).
+  **Not in `0.1.1`**; no build, tag, or installer was produced.
+
 ### Canvas multi-select & breadcrumb (2026-12-06)
 
 #### Added
