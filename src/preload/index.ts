@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import {
   IPC_CHANNELS,
   isMenuCommand,
+  type CanvasTreePayload,
   type MenuCommand,
   type ProjectFsEvent,
 } from "../shared/ipc";
@@ -34,6 +35,15 @@ function isProjectFsEvent(value: unknown): value is ProjectFsEvent {
       (kind === "file" || kind === "directory")
     );
   });
+}
+
+/** Shape check for pushed layer-tree snapshots: malformed values are dropped. */
+function isCanvasTreePayload(value: unknown): value is CanvasTreePayload {
+  if (typeof value !== "object" || value === null) return false;
+  const root = (value as { root?: unknown }).root;
+  // The deep shape was already validated in the main process; this only keeps
+  // the renderer from receiving a value that is not a tree payload at all.
+  return root === null || (typeof root === "object" && root !== null);
 }
 
 const api: AstraApi = {
@@ -84,6 +94,15 @@ const api: AstraApi = {
     };
   },
   getCanvasTree: () => ipcRenderer.invoke(IPC_CHANNELS.canvasGetTree),
+  onCanvasTree: (listener: (payload: CanvasTreePayload) => void) => {
+    const handler = (_event: unknown, payload: unknown): void => {
+      if (isCanvasTreePayload(payload)) listener(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.canvasTree, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.canvasTree, handler);
+    };
+  },
   selectCanvasElement: (selector: string, source: "canvas" | "tree" | "programmatic" = "tree") => {
     try {
       ipcRenderer.send(IPC_CHANNELS.canvasSelectBySelector, { selector, source });

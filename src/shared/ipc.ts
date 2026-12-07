@@ -74,11 +74,20 @@ export const IPC_CHANNELS = {
    * the hit-test and the selection set, exactly like a click.
    */
   canvasMarquee: "astra:canvas:marquee",
+  /**
+   * Preview (WebContentsView) → main: the document's structure changed.
+   *
+   * S5 — a one-way, payload-free signal. The preview knows a mutation happened
+   * but sends no tree and no selector; the main process rebuilds the snapshot
+   * from the page and pushes it on `astra:canvas:tree`. There is deliberately
+   * no reply channel: the sandboxed page must not be able to ask Astra anything.
+   */
+  canvasDomChanged: "astra:canvas:dom-changed",
   /** Main → renderer: element selected in canvas (path + metadata). */
   canvasSelection: "astra:canvas:selection",
   /** UI → main: request DOM tree snapshot from canvas for layer tree. */
   canvasGetTree: "astra:canvas:get-tree",
-  /** Main → UI: DOM tree snapshot. */
+  /** Main → UI: DOM tree snapshot (S5 — pushed when the preview changes). */
   canvasTree: "astra:canvas:tree",
   /** UI → main: select element in canvas by CSS selector (FR-C06 two-way sync). */
   canvasSelectBySelector: "astra:canvas:select-by-selector",

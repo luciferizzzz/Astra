@@ -3,6 +3,7 @@ import { VIEWPORT_WIDTHS, useAppStore } from "@/store/app-store";
 import { bridge } from "@/store/bridge";
 import { useProjectStore } from "@/store/project-store";
 import { useCanvasStore } from "@/store/canvas-store";
+import { useCanvasTreeStore } from "@/store/canvas-tree-store";
 
 /**
  * The design surface.
@@ -41,10 +42,18 @@ export default function Canvas() {
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const selection = useCanvasStore((state) => state.selection);
   const subscribeCanvas = useCanvasStore((state) => state.subscribe);
+  const subscribeTree = useCanvasTreeStore((state) => state.subscribe);
 
   useEffect(() => {
     return subscribeCanvas();
   }, [subscribeCanvas]);
+
+  // The layer tree is fed by the main process whenever the preview DOM changes
+  // (S5). Subscribing here, next to the canvas surface, means the panel receives
+  // pushes even while another sidebar section is showing.
+  useEffect(() => {
+    return subscribeTree();
+  }, [subscribeTree]);
 
   /**
    * Bumped whenever the entry page must be re-rendered even though its path did

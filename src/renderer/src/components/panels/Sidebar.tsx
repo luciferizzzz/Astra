@@ -196,7 +196,9 @@ export default function Sidebar() {
             {tree?.root ? (
               <LayerTreeNode node={tree.root} />
             ) : (
-              <p className="leading-relaxed text-fg-faint">No canvas tree yet. Click an element on the canvas.</p>
+              <p className="leading-relaxed text-fg-faint">
+                No canvas tree yet. Open a project page to see its layers.
+              </p>
             )}
           </div>
         ) : (

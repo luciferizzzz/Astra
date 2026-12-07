@@ -3,6 +3,7 @@ import type {
   CanvasSelectionPayload,
   CanvasSurfaceRequest,
   CanvasSurfaceResponse,
+  CanvasTreePayload,
   MenuCommand,
   PingResponse,
   ProjectFileContents,
@@ -81,8 +82,13 @@ export interface AstraApi {
   setCanvasSurface(request: CanvasSurfaceRequest): Promise<CanvasSurfaceResponse>;
   /** Subscribes to selection results from the canvas. */
   onCanvasSelection(listener: (payload: CanvasSelectionPayload) => void): () => void;
+  /**
+   * Subscribes to layer-tree snapshots the main process pushes when the preview
+   * DOM changes (Phase 2.5 S5). Returns an unsubscribe function.
+   */
+  onCanvasTree(listener: (payload: CanvasTreePayload) => void): () => void;
   /** Get DOM tree snapshot from canvas. */
-  getCanvasTree(): Promise<import("../shared/ipc").CanvasTreePayload>;
+  getCanvasTree(): Promise<CanvasTreePayload>;
   /** Select element in canvas by CSS selector for two-way sync (FR-C06). */
   selectCanvasElement(selector: string, source?: "canvas" | "tree" | "programmatic"): void;
 }

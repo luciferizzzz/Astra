@@ -3,6 +3,7 @@ import { IPC_CHANNELS, type CanvasClickPayload } from "../shared/ipc";
 import { installHover } from "./hover-highlight";
 import { installCanvasPan } from "./canvas-pan";
 import { installMarqueeSelect } from "./marquee-select";
+import { installDomChangeWatcher } from "./dom-observer";
 
 /**
  * Minimal preload for the sandboxed canvas renderer.
@@ -12,12 +13,14 @@ import { installMarqueeSelect } from "./marquee-select";
  * which performs the hit-test (Option C from the Phase 2 planning); paint a
  * local hover box for the element under the cursor (Phase 2.5 S2); scroll
  * the document on a middle-button drag (Phase 2.5 S3, pan = document scroll);
- * and report a completed marquee drag (Phase 2.5 S4) without deciding what it
- * selects.
+ * report a completed marquee drag (Phase 2.5 S4) without deciding what it
+ * selects; and announce that the DOM changed (Phase 2.5 S5) without saying what
+ * changed.
  * The page itself never learns a selector, never receives a reply, and has no
  * bridge back into Astra — if this preload were removed the canvas would still
  * render, it just could not be clicked, would not show hover feedback, would
- * not pan by drag, and could not be marquee-selected.
+ * not pan by drag, could not be marquee-selected, and the layer tree would only
+ * update when refreshed by hand.
  *
  * Emitted as its own bundle (`out/preload/preview-preload.js`) because
  * `preview-posture.ts` points the view's `preload` at that path. The channel
@@ -57,6 +60,20 @@ const marquee = installMarqueeSelect(document, window, (payload) => {
   }
 });
 marquee.setEnabled(mode === "edit");
+
+/**
+ * Live layer tree (Phase 2.5 S5). The watcher filters Astra's own overlays and
+ * coalesces bursts, then this callback reports only *that* the page changed.
+ * The main process rebuilds the snapshot; nothing about the tree crosses from
+ * preview to main.
+ */
+installDomChangeWatcher(document, () => {
+  try {
+    ipcRenderer.send(IPC_CHANNELS.canvasDomChanged);
+  } catch {
+    // Never throw from inside the untrusted page.
+  }
+});
 
 function setMode(next: unknown): void {
   if (next === "edit" || next === "preview") {

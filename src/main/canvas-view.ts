@@ -19,6 +19,7 @@ import {
   type CanvasMarqueePayload,
   type CanvasSelectionMember,
   type CanvasSelectionPayload,
+  type CanvasTreePayload,
 } from "../shared/ipc";
 import { CANVAS_ZOOM_DEFAULT, clampZoom } from "../shared/zoom";
 import {
@@ -28,6 +29,8 @@ import {
   isSelectionMember,
   memberFromHit,
 } from "./canvas-selection";
+import { canvasTreeScript, parseCanvasTreePayload } from "./canvas-tree";
+import { PAGE_HELPERS } from "./page-helpers";
 
 /**
  * The canvas surface: the site itself, painted by its own Electron renderer.
@@ -245,60 +248,11 @@ async function paintOutlines(
 /**
  * The element-description helpers every page script shares.
  *
- * There are three callers now — click, marquee and select-by-selector — and
- * they must agree on what an element's address and ancestry are, because the
- * breadcrumb and the layer tree compare their output. One string, injected into
- * each script, is cheaper to keep honest than three copies that drift.
+ * Moved to `page-helpers.ts` in S5 so the layer-tree snapshot (`canvas-tree.ts`)
+ * and the selection scripts below inject the same selector logic without
+ * importing the Electron main process into unit tests.
  */
-const PAGE_HELPERS = `
-  function astraSelector(e) {
-    if (!e || e === document.documentElement) return e && e.tagName ? e.tagName.toLowerCase() : '';
-    var name = e.tagName.toLowerCase();
-    if (e.id) return name + '#' + e.id;
-    var p = e.parentElement;
-    if (!p) return name;
-    var idx = 1;
-    var sib = e.previousElementSibling;
-    while (sib) { if (sib.tagName === e.tagName) idx += 1; sib = sib.previousElementSibling; }
-    return astraSelector(p) + ' > ' + name + ':nth-of-type(' + idx + ')';
-  }
-  function astraPath(e, acc) {
-    if (!e) return acc;
-    if (e === document.body || e === document.documentElement) {
-      if (e.tagName) acc.unshift(e.tagName.toLowerCase());
-      return acc;
-    }
-    acc.unshift(e.tagName.toLowerCase() + (e.id ? ('#' + e.id) : ''));
-    return astraPath(e.parentElement, acc);
-  }
-  function astraMember(el) {
-    var r = el.getBoundingClientRect();
-    return {
-      selector: astraSelector(el),
-      tagName: el.tagName,
-      id: el.id || null,
-      className: el.getAttribute('class'),
-      rect: { x: r.left, y: r.top, width: r.width, height: r.height },
-      path: astraPath(el, [])
-    };
-  }
-  function astraIsOverlay(el) {
-    try { return el.closest('[data-astra-overlay]') !== null; } catch (e) { return false; }
-  }
-  function astraIsSkipped(el) {
-    var tag = (el.tagName || '').toLowerCase();
-    return tag === 'script' || tag === 'style' || tag === 'link' || tag === 'meta' || tag === 'head';
-  }
-  function astraIntersects(el, left, top, right, bottom) {
-    var r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return false;
-    var dl = r.left + window.scrollX;
-    var dt = r.top + window.scrollY;
-    var dr = dl + r.width;
-    var db = dt + r.height;
-    return !(dr <= left || dl >= right || db <= top || dt >= bottom);
-  }
-`;
+
 
 /** Hit-tests one document-space point and describes the element under it. */
 function clickScript(docX: number, docY: number): string {
@@ -479,6 +433,16 @@ export function createCanvasView(): CanvasView {
   let selection: CanvasSelectionMember[] = [];
 
   /**
+   * A layer-tree rebuild is an `await` into the page (S5). A signal arriving
+   * while one walk is in flight must not start a parallel walk over the same
+   * DOM; it only marks the tree dirty, and the next snapshot is read when the
+   * current one has landed. That keeps at most one `executeJavaScript` walk
+   * alive no matter how fast the page mutates.
+   */
+  let treePushInFlight = false;
+  let treePushQueued = false;
+
+  /**
    * Bumped whenever the preview document changes identity (navigation, crash,
    * destroy). A hit-test is an `await` into the page, so a task that started
    * against the old document can resolve after the new one is in place. Such a
@@ -520,6 +484,60 @@ export function createCanvasView(): CanvasView {
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
         window.webContents.send(IPC_CHANNELS.canvasSelection, payload);
+      }
+    }
+  }
+
+  /** Sends one layer-tree snapshot to every UI window that is still alive. */
+  function announceTree(payload: CanvasTreePayload): void {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+        window.webContents.send(IPC_CHANNELS.canvasTree, payload);
+      }
+    }
+  }
+
+  /**
+   * Rebuilds the layer tree in the preview and pushes it to the UI (S5).
+   *
+   * The preview only signals *that* the DOM changed; this is the trusted half:
+   * the main process walks the document with `executeJavaScript`, validates the
+   * reply and pushes the snapshot on `astra:canvas:tree`. A result that belongs
+   * to a document which has since gone away is dropped, exactly like a stale
+   * hit-test, because its selectors would point at the next page.
+   *
+   * Failure is not announced: keeping the snapshot the UI already has is more
+   * honest than blanking the tree over a transient page error.
+   */
+  async function pushTree(): Promise<void> {
+    const targetView = view;
+    if (targetView === null || targetView.webContents.isDestroyed()) return;
+    if (!visible) return;
+
+    if (treePushInFlight) {
+      treePushQueued = true;
+      return;
+    }
+
+    treePushInFlight = true;
+    const contents = targetView.webContents;
+    const generation = documentGeneration;
+    try {
+      const payload = parseCanvasTreePayload(
+        await contents.executeJavaScript(canvasTreeScript()),
+      );
+      if (payload === null) return;
+      if (generation !== documentGeneration) return;
+      if (view === null || view.webContents !== contents || contents.isDestroyed()) return;
+      if (!visible) return;
+      announceTree(payload);
+    } catch {
+      // The document may have navigated away between the check and the walk.
+    } finally {
+      treePushInFlight = false;
+      if (treePushQueued) {
+        treePushQueued = false;
+        void pushTree();
       }
     }
   }
@@ -621,6 +639,9 @@ export function createCanvasView(): CanvasView {
       // exist. Bump the generation so an in-flight hit-test started against the
       // previous document bails, and tell the UI if anything was selected.
       forgetSelection(true);
+      // The layer tree is per-document too: push the new structure so the panel
+      // does not keep showing the previous page's layers (S5).
+      void pushTree();
     });
 
     // A preview renderer that dies takes the canvas with it: the dead view is
@@ -639,6 +660,9 @@ export function createCanvasView(): CanvasView {
       loadedZoom = CANVAS_ZOOM_DEFAULT;
       visible = false;
       forgetSelection(true);
+      // A dead renderer has no tree; leaving the last snapshot up would describe
+      // a document that no longer exists (S5).
+      announceTree({ root: null });
     });
 
     if (host !== null) host.addChildView(created);
@@ -740,47 +764,27 @@ export function createCanvasView(): CanvasView {
       });
     });
 
+    // Preview -> main: the document changed (S5). The payload is empty on
+    // purpose; only the renderer that owns this view may announce a change, so
+    // the UI cannot use this channel to make the main process walk the preview.
+    ipcMain.on(IPC_CHANNELS.canvasDomChanged, (event) => {
+      const targetView = view;
+      if (targetView === null || targetView.webContents.isDestroyed()) return;
+      if (event.sender !== targetView.webContents) return;
+      if (!visible) return;
+      void pushTree();
+    });
+
     ipcMain.handle(IPC_CHANNELS.canvasGetTree, async () => {
       const targetView = view;
       if (targetView === null || targetView.webContents.isDestroyed()) return { root: null };
       if (!visible) return { root: null };
       const contents = targetView.webContents;
-      const script = `(function(){
-        try {
-          function sel(x){
-            if(!x || x === document.documentElement) return x.tagName.toLowerCase();
-            var name = x.tagName.toLowerCase();
-            if(x.id) return name + '#' + x.id;
-            var p = x.parentElement;
-            if(!p) return name;
-            var idx=1; var sib=x.previousElementSibling;
-            while(sib){ if(sib.tagName===x.tagName) idx++; sib=sib.previousElementSibling; }
-            return sel(p)+' > '+name+':nth-of-type('+idx+')';
-          }
-          function build(e){
-            if(!e) return null;
-            var tag = e.tagName.toLowerCase();
-            if(tag === 'script' || tag === 'style' || tag === 'meta' || tag === 'link' || tag === 'head') return null;
-            var node = {
-              tagName: e.tagName,
-              id: e.id || null,
-              className: e.getAttribute('class'),
-              selector: sel(e),
-              children: []
-            };
-            var kids = e.children || [];
-            for(var i=0;i<kids.length;i++){
-              var c = build(kids[i]);
-              if(c) node.children.push(c);
-            }
-            return node;
-          }
-          var root = document.body || document.documentElement;
-          return { root: build(root) };
-        }catch(ex){ return { root: null }; }
-      })();`;
       try {
-        return await contents.executeJavaScript(script);
+        const payload = parseCanvasTreePayload(
+          await contents.executeJavaScript(canvasTreeScript()),
+        );
+        return payload ?? { root: null };
       } catch {
         return { root: null };
       }
@@ -918,6 +922,9 @@ export function createCanvasView(): CanvasView {
         // generation, drop the set, and tell the UI now: the replacement's
         // `dom-ready` will find an empty set and stay quiet.
         forgetSelection(true);
+        // The tree describes the previous document; clear it until the new one
+        // is ready (S5). An in-flight rebuild is discarded by the generation.
+        announceTree({ root: null });
         // The path is encoded segment by segment, so a file whose *name* contains
         // a slash-like character cannot smuggle a path separator through.
         void contents.loadURL(previewUrlFor(relativePath));
@@ -956,6 +963,7 @@ export function createCanvasView(): CanvasView {
       loadedZoom = CANVAS_ZOOM_DEFAULT;
       visible = false;
       forgetSelection(true);
+      announceTree({ root: null });
     },
   };
 }
