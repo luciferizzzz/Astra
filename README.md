@@ -34,7 +34,8 @@ Phase 3 — the editing loop (edit → source mapping → minimal patch → atom
 **is not implemented yet**. Astra opens, renders and navigates a project; it never writes to one.
 
 The gates below were run on Windows at commit `1c2f12c` for S2, re-run for S3 on 2026-12-03,
-re-run for S4 on 2026-12-06, and re-run for S5 on 2026-12-07 (S1 is `033a9b6`, S4 is `6b5cbbc`,
+re-run for S4 on 2026-12-06, and re-run for S5 on 2026-12-07; they were re-run again on
+2026-12-13 after the version bump to `0.1.2` (S1 is `033a9b6`, S4 is `6b5cbbc`,
 S5 is `6b9efd5`):
 
 | Gate | Result |

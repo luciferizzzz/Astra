@@ -13,6 +13,24 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Release preparation for 0.1.2 (2026-12-13)
+
+#### Changed
+
+- **Version bumped `0.1.1` → `0.1.2`** (`package.json`, `package-lock.json`) ahead of the tagged
+  pre-release. No tag, build, or installer has been produced yet — `0.1.1` is still the newest
+  artifact — but the version must already say `0.1.2` before the tag, because the release pipeline
+  does not validate a tag against `package.json`.
+- **Smoke e2e follows the new version.** `e2e/smoke.spec.ts` now expects `0.1.2` from both the main
+  process (`app.getVersion()`) and the `app-version` test id.
+
+#### Notes
+
+- Gates re-run on 2026-12-13 after the bump: lint 0 · typecheck 0 · vitest **397/397** (33 files) ·
+  `npm run build` OK · e2e **55/55**. Still no build, tag, merge, or installer.
+- The installer build path is unchanged: GitHub Actions on a `v*` tag (`--publish never`); local
+  `npm run make` remains blocked by Smart App Control on the owner's machine.
+
 ### Canvas layer tree live (2026-12-07)
 
 #### Added
