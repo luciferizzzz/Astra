@@ -5,11 +5,42 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 > **No published release yet.** `0.1.0` was an internal build (2 Nov) with no tag.
-> `0.1.1` is the first tagged, versioned build: the Release workflow builds it on
-> every `v*` tag and attaches it to a **draft** GitHub release. The v0.1.1 draft was
+> `0.1.1` (17 Nov) was the first tagged, versioned build; the Release workflow builds on
+> every `v*` tag and attaches the installer to a **draft** GitHub release. The v0.1.1 draft was
 > published by mistake, then deleted the same day (2026-11-17 00:09–00:28Z) — it is an
-> internal test build and ships as a zip, not through GitHub. The project vault carries
+> internal test build that shipped as a zip, not through GitHub. **`0.1.2` (14 Dec) is the newest
+> tagged build and is still an unpublished draft.** The project vault carries
 > the full narrative changelog; this file is its repo-side mirror.
+
+## [0.1.2] - 2026-12-14
+
+Internal pre-release: tagged and built, but **not published** and **not installed/verified**. It is the
+first artifact that contains the whole Phase 2.5 interaction set.
+
+### Added
+
+- **Phase 2.5 S1–S5 plus the single-instance lock now ship in a build.** S1 `033a9b6` (real
+  `edit`/`preview` mode, `docX/docY` hit-test, anchor fix), S2 `1c2f12c` (hover highlight), S3
+  `85a384c` (zoom & pan), S4 `6b5cbbc` (multi-select + breadcrumb), S5 `6b9efd5` (live layer tree),
+  and `234b404` (`app.requestSingleInstanceLock()`). `0.1.1` contains none of them.
+
+### Notes
+
+- **Tag:** annotated `v0.1.2` → `a527d64` (tag object `03b027de…`), pushed on 2026-12-14. `v0.1.1` was
+  a lightweight tag; the convention is still undecided.
+- **Gates re-run on 2026-12-14 at `a527d64`:** lint 0 · typecheck 0 · vitest **397/397** (33 files) ·
+  e2e **55/55**. These ran locally from the dev tree: `ci.yml` only triggers on `push` to
+  `master`/`main` and on `pull_request`, so pushing `develop-phase-2.5` produced no CI run, and
+  `release.yml` does not run e2e.
+- **Build:** workflow `Release`, run `49205448157`, `03:27:21Z → 03:30:46Z` (3m25s), all steps green.
+  Artifact `Astra Setup 0.1.2.exe`; SHA256 per the CI-generated manifest
+  `13bafb6031911cd1f2f00814224eb31a34631ae0891ba34eaa82ec22bc88de88` (not recomputed locally; size not
+  recorded).
+- **Distribution:** draft GitHub release only (`.exe` + `SHA256SUMS.txt`). Publishing is a human
+  decision that follows installing and verifying the build; installation is blocked on the owner's
+  machine by Smart App Control, and the installer remains unsigned. No internal zip has been made.
+- **Not done:** installation/execution, probe S-09, merge to `master` (`origin/master` is still
+  `04fb110`).
 
 ## [Unreleased]
 
@@ -18,16 +49,17 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 #### Changed
 
 - **Version bumped `0.1.1` → `0.1.2`** (`package.json`, `package-lock.json`) ahead of the tagged
-  pre-release. No tag, build, or installer has been produced yet — `0.1.1` is still the newest
-  artifact — but the version must already say `0.1.2` before the tag, because the release pipeline
-  does not validate a tag against `package.json`.
+  pre-release. This step itself produced no tag, build, or installer (the tag and CI build followed
+  on 2026-12-14, see `[0.1.2]`), but the version must already say `0.1.2` before the tag, because the
+  release pipeline does not validate a tag against `package.json`.
 - **Smoke e2e follows the new version.** `e2e/smoke.spec.ts` now expects `0.1.2` from both the main
   process (`app.getVersion()`) and the `app-version` test id.
 
 #### Notes
 
 - Gates re-run on 2026-12-13 after the bump: lint 0 · typecheck 0 · vitest **397/397** (33 files) ·
-  `npm run build` OK · e2e **55/55**. Still no build, tag, merge, or installer.
+  `npm run build` OK · e2e **55/55**. At that point there was still no tag, build, merge, or installer;
+  the tag and CI build followed on 2026-12-14 (`[0.1.2]` above).
 - The installer build path is unchanged: GitHub Actions on a `v*` tag (`--publish never`); local
   `npm run make` remains blocked by Smart App Control on the owner's machine.
 

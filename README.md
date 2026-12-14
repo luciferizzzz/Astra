@@ -34,9 +34,9 @@ Phase 3 — the editing loop (edit → source mapping → minimal patch → atom
 **is not implemented yet**. Astra opens, renders and navigates a project; it never writes to one.
 
 The gates below were run on Windows at commit `1c2f12c` for S2, re-run for S3 on 2026-12-03,
-re-run for S4 on 2026-12-06, and re-run for S5 on 2026-12-07; they were re-run again on
-2026-12-13 after the version bump to `0.1.2` (S1 is `033a9b6`, S4 is `6b5cbbc`,
-S5 is `6b9efd5`):
+re-run for S4 on 2026-12-06, re-run for S5 on 2026-12-07, re-run on 2026-12-13 after the version bump
+to `0.1.2`, and re-run once more on 2026-12-14 at `a527d64` immediately before tagging
+(S1 is `033a9b6`, S4 is `6b5cbbc`, S5 is `6b9efd5`):
 
 | Gate | Result |
 | --- | --- |
@@ -47,7 +47,8 @@ S5 is `6b9efd5`):
 | `npm run test:e2e` | 55 passing against the real Electron shell |
 | `npm run dev` | boots cleanly (alive after 16 s, renderer on `http://localhost:5173/`, no stderr, then stopped) |
 | `npm run make` | **fails on the owner's machine** — `⨯ spawn UNKNOWN`; Smart App Control blocks the unsigned installer stub electron-builder must run |
-| installer | `Astra Setup 0.1.1.exe` built by GitHub Actions (`.github/workflows/release.yml`, tag `v0.1.1`). The GitHub Release was created, briefly published (2026-11-17 00:09–00:28Z) and then **deleted** — this build is internal-test only. The artifact is now distributed as a zip, not through GitHub; per the owner it was handed to testers on 2026-11-17 and tested on 2026-11-18 with **no problems reported**. That is an owner report, not a filled per-item test sheet. **S1–S5 are not in this installer.** |
+| installer | `Astra Setup 0.1.2.exe` built by GitHub Actions (`release.yml`, tag `v0.1.2`, run `49205448157`), attached to a **draft** release with `SHA256SUMS.txt`. It is the first artifact that carries Phase 2.5 S1–S5 plus the single-instance lock. **Not published** and **not installed/verified**; the CI manifest records SHA256 `13bafb60…88de88` and no size was recorded here. |
+| installer (previous) | `Astra Setup 0.1.1.exe` built by GitHub Actions (tag `v0.1.1`). The GitHub Release was created, briefly published (2026-11-17 00:09–00:28Z) and then **deleted** — that build is internal-test only. The artifact was distributed as a zip, not through GitHub; per the owner it was handed to testers on 2026-11-17 and tested on 2026-11-18 with **no problems reported**. That is an owner report, not a filled per-item test sheet. **S1–S5 are not in that installer.** |
 
 **No install or launch of the 0.1.1 installer is recorded here.** Only its contents were inspected
 (extracted with 7-Zip: `Astra.exe` FileVersion `0.1.1`, `resources/app.asar` containing
